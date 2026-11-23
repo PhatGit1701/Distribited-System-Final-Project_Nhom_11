@@ -66,8 +66,8 @@ public class NodeEventHub {
         Entry entry = new Entry(file.metadata());
         entry.status = "SEEDING"; entry.finished = Instant.now();
         for (int i = 0; i < entry.chunks.length; i++)
-            entry.chunks[i] = new ChunkDownloadState(i, ChunkDownloadState.Status.COMPLETED, identity.peerId(),
-                    identity.username(), identity.ipAddress() + ":" + identity.tcpPort(), 0,
+            entry.chunks[i] = new ChunkDownloadState(i, ChunkDownloadState.Status.COMPLETED, null,
+                    null, null, 0,
                     entry.metadata.chunkHashes().get(i), entry.metadata.chunkHashes().get(i), 0, List.of());
         entries.put(file.metadata().fileId(), entry);
         emit("DOWNLOAD", file.metadata().fileId(), null, entry.view(), "Seeding " + file.metadata().fileName());

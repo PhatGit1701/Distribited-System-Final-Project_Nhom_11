@@ -178,6 +178,16 @@ input::placeholder { color: #626b84; }
 .chunk-cell:hover { filter: brightness(1.3); transform: translateY(-1px); }
 .chunk-cell.chunk-selected { outline: 1px solid #e1d7ff; outline-offset: 2px; color: #f6f0ff; }
 .chunk-cell:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.matrix-mode { display: flex; gap: 8px; padding: 16px 21px 0; }
+.matrix-mode button[aria-pressed="true"] { border-color: #ab8bfa; background: #39304d; color: #e7dafa; }
+.availability-status { margin: 14px 21px 0; color: #aeb5cb; font-size: 11px; }
+.availability-zero { background: #502d38; border-color: #b75c73; color: #ffb8c7; }
+.availability-scarce { background: #4b4027; border-color: #a08644; color: #f4d793; }
+.availability-many { background: #23473e; border-color: #458674; color: #a3e5cb; }
+.availability-unknown { background: #292d39; border-color: #60667a; color: #b9c1d5; }
+.chunk-cell.availability-cell { height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.availability-cell small { font-size: 8px; font-weight: normal; }
+.availability-cell strong { font-size: 12px; }
 .matrix-help { font-size: 8px; display: flex; gap: 6px; color: #747c94; align-items: center; padding: 14px 23px 18px; }
 .matrix-pagination { display: flex; align-items: center; justify-content: space-between; margin: 8px 24px 0; gap: 10px; font-size: 9px; color: var(--muted); }
 .matrix-pagination button { font-size: 10px; }

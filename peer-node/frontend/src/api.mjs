@@ -24,3 +24,26 @@ export async function request(path, { method = 'GET', body, token, signal } = {}
   }
   return value;
 }
+
+/** Poll serially; cleanup also guards transports that resolve despite abort. */
+export function pollAvailability(fileId, onState, onUnauthorized, { request: fetchAvailability = request, interval = 6000 } = {}) {
+  const controller = new AbortController();
+  let active = true;
+  let timer;
+  const load = async () => {
+    try {
+      const data = await fetchAvailability(`/availability/${encodeURIComponent(fileId)}`, { signal: controller.signal });
+      if (!active) return;
+      if (data?.fileId !== fileId || !Array.isArray(data.availability)) throw new Error('Invalid availability response');
+      onState({ status: 'ready', data });
+    } catch (error) {
+      if (!active) return;
+      onState({ status: 'error', error: error.message });
+      if (error.status === 401) { onUnauthorized(error); return; }
+    }
+    if (active) timer = setTimeout(load, interval);
+  };
+  onState({ status: 'loading' });
+  load();
+  return () => { active = false; clearTimeout(timer); controller.abort(); };
+}

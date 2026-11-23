@@ -1,61 +1,91 @@
 package vn.nhom11.bittorrent.peer.network;
+
 import vn.nhom11.bittorrent.peer.repository.ChunkStore;
 import vn.nhom11.bittorrent.peer.service.TitForTatManager;
-
 import java.io.*;
 import java.net.*;
 import java.util.Set;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
-/** One accept dispatcher, sixteen workers and a bounded pending-connection queue. */
+/**
+ * Student 2 — Multithreaded Peer Server ("Seeder/Uploader"):
+ * Implements the server side of a peer using the Dispatcher/Worker thread model (Fig. 3-3).
+ */
 public final class PeerTcpServer implements Runnable, AutoCloseable {
+    private static final int MAX_WORKERS = 16;
+    private static final int MAX_QUEUE = 128;
+    private static final int READ_TIMEOUT_MS = 5000;
+
     private final int requestedPort;
     private final ChunkStore store;
     private final TitForTatManager policy;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
-    private final ExecutorService workers;
+    private final ExecutorService workers = new ThreadPoolExecutor(
+            MAX_WORKERS, MAX_WORKERS, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(MAX_QUEUE),
+            r -> new Thread(r, "peer-upload-worker"),
+            new ThreadPoolExecutor.AbortPolicy());
     private volatile boolean running;
-    private ServerSocket listener;
+    private volatile ServerSocket listener;
     private Thread dispatcher;
 
     public PeerTcpServer(int port, ChunkStore store, TitForTatManager policy) {
-        this.requestedPort = port; this.store = store; this.policy = policy;
-        AtomicInteger sequence = new AtomicInteger();
-        workers = new ThreadPoolExecutor(16, 16, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(128),
-                r -> new Thread(r, "peer-upload-" + sequence.incrementAndGet()), new ThreadPoolExecutor.AbortPolicy());
+        this.requestedPort = port;
+        this.store = store;
+        this.policy = policy;
     }
+
     public synchronized void start() throws IOException {
         if (running) return;
         if (workers.isShutdown()) throw new IOException("Server is closed");
         listener = new ServerSocket();
-        try { listener.bind(new InetSocketAddress(requestedPort)); }
-        catch (IOException e) { listener.close(); throw e; }
+        try {
+            listener.bind(new InetSocketAddress(requestedPort));
+        } catch (IOException e) {
+            listener.close();
+            throw e;
+        }
         running = true;
         dispatcher = new Thread(this, "peer-tcp-dispatcher");
         dispatcher.start();
     }
-    public synchronized int port() { return listener == null ? requestedPort : listener.getLocalPort(); }
-    @Override public void run() {
-        while (running) try {
-            Socket socket = listener.accept();
-            clients.add(socket);
+
+    public synchronized int port() {
+        return listener == null ? requestedPort : listener.getLocalPort();
+    }
+
+    @Override
+    public void run() {
+        while (running) {
             try {
-                socket.setSoTimeout(5000);
-                workers.execute(() -> {
-                    try { new PeerConnectionWorker(socket, store, policy).run(); }
-                    finally { clients.remove(socket); }
-                });
-            } catch (IOException | RejectedExecutionException e) {
-                clients.remove(socket);
-                try { socket.close(); } catch (IOException ignored) {}
+                Socket socket = listener.accept();
+                if (!running) {
+                    closeQuietly(socket);
+                    continue;
+                }
+                clients.add(socket);
+                try {
+                    socket.setSoTimeout(READ_TIMEOUT_MS);
+                    workers.execute(() -> {
+                        try {
+                            new PeerConnectionWorker(socket, store, policy).run();
+                        } finally {
+                            closeQuietly(socket);
+                            clients.remove(socket);
+                        }
+                    });
+                } catch (IOException | RejectedExecutionException e) {
+                    clients.remove(socket);
+                    closeQuietly(socket);
+                }
+            } catch (IOException e) {
+                break;
             }
-        } catch (IOException e) {
-            if (running) System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "Accept failed", e);
-            break;
         }
     }
-    @Override public void close() throws IOException {
+
+    @Override
+    public void close() throws IOException {
         Thread thread;
         synchronized (this) {
             running = false;
@@ -64,11 +94,18 @@ public final class PeerTcpServer implements Runnable, AutoCloseable {
         }
         try {
             if (thread != null) thread.join(5000);
-            for (Socket socket : clients) try { socket.close(); } catch (IOException ignored) {}
+            for (Socket socket : clients) closeQuietly(socket);
             workers.shutdownNow();
-            if (!workers.awaitTermination(5, TimeUnit.SECONDS)) throw new IOException("Upload workers did not stop");
+            if (!workers.awaitTermination(5, TimeUnit.SECONDS)) {
+                throw new IOException("TCP workers did not stop");
+            }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt(); throw new InterruptedIOException("Interrupted closing server");
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted closing server");
         }
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try { socket.close(); } catch (IOException ignored) {}
     }
 }

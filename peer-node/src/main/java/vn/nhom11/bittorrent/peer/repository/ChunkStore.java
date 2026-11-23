@@ -17,41 +17,84 @@ public final class ChunkStore implements AutoCloseable {
     public ChunkStore(Path root) throws IOException {
         this.root = root.toAbsolutePath().normalize();
         Files.createDirectories(this.root);
+        try (var directories = Files.list(this.root)) {
+            for (Path directory : directories.filter(Files::isDirectory).toList()) {
+                Path metadataPath = directory.resolve("metadata.torrent.json");
+                if (!Files.isRegularFile(metadataPath)) continue;
+                try {
+                    var metadata = TorrentGenerator.read(metadataPath);
+                    if (!directory.getFileName().toString().equals(metadata.fileId())) continue;
+                    prepare(metadata, Files.exists(directory.resolve("published")));
+                } catch (IOException | IllegalArgumentException error) {
+                    System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                            "Cannot recover " + directory.getFileName() + ": " + error.getMessage());
+                }
+            }
+        }
     }
 
     public synchronized StoredFile prepare(TorrentMetadata metadata) throws IOException {
         return prepare(metadata, true);
     }
+
     private synchronized StoredFile prepare(TorrentMetadata metadata, boolean shareable) throws IOException {
         if (closed) throw new IOException("Store is closed");
         StoredFile existing = files.get(metadata.fileId());
         if (existing != null) {
             if (!existing.metadata().equals(metadata)) throw new IOException("Conflicting local metadata");
+            if (shareable && !existing.shareable()) existing.announce();
             return existing;
         }
         Path directory = root.resolve(metadata.fileId());
         Files.createDirectories(directory);
-        // Never resolve the untrusted fileName into a path; metadata retains the display name.
         Path path = directory.resolve("content.bin");
-        Files.createFile(path); // No truncation or overwrite, including files from earlier runs.
+        Path metadataPath = directory.resolve("metadata.torrent.json");
+        if (Files.exists(metadataPath) && !TorrentGenerator.read(metadataPath).equals(metadata))
+            throw new IOException("Conflicting persisted metadata");
+        if (!Files.exists(metadataPath)) {
+            Path temporary = directory.resolve("metadata.torrent.json.tmp");
+            TorrentGenerator.write(metadata, temporary);
+            forceAndReplace(temporary, metadataPath);
+        }
+        boolean newContent = !Files.exists(path);
+        if (newContent) {
+            Files.createFile(path);
+            try (var file = new RandomAccessFile(path.toFile(), "rw")) {
+                file.setLength(metadata.fileSize());
+            }
+        }
+        FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE);
         try {
-            try (var file = new RandomAccessFile(path.toFile(), "rw")) { file.setLength(metadata.fileSize()); }
-            FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE);
             var entry = new StoredFile(metadata, path, channel, shareable);
+            entry.restore(!newContent);
+            if (shareable) entry.announce();
             files.put(metadata.fileId(), entry);
             return entry;
         } catch (IOException e) {
-            Files.deleteIfExists(path);
+            channel.close();
             throw e;
+        }
+    }
+
+    private static void forceAndReplace(Path temporary, Path target) throws IOException {
+        try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+        try {
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException error) {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
     public StoredFile importSeed(Path source, int chunkSize, String trackerUrl) throws IOException {
         return importSeed(source, chunkSize, trackerUrl, true);
     }
+
     public StoredFile stageSeed(Path source, int chunkSize, String trackerUrl) throws IOException {
         return importSeed(source, chunkSize, trackerUrl, false);
     }
+
     private StoredFile importSeed(Path source, int chunkSize, String trackerUrl, boolean shareable) throws IOException {
         TorrentMetadata metadata = TorrentGenerator.generate(source, chunkSize, trackerUrl);
         StoredFile entry = prepare(metadata, shareable);
@@ -65,23 +108,49 @@ public final class ChunkStore implements AutoCloseable {
         }
         return entry;
     }
+
     public synchronized void discardUnpublished(StoredFile entry) throws IOException {
         if (entry.shareable() || !files.remove(entry.metadata().fileId(), entry)) return;
         if (!entry.path().normalize().startsWith(root)) throw new IOException("Storage path escaped root");
         entry.channel.close();
         Files.deleteIfExists(entry.path());
         Files.deleteIfExists(entry.path().resolveSibling("metadata.torrent.json"));
+        Files.deleteIfExists(entry.path().resolveSibling("bitfield.bin"));
+        Files.deleteIfExists(entry.path().resolveSibling("bitfield.bin.tmp"));
+        Files.deleteIfExists(entry.path().resolveSibling("metadata.torrent.json.tmp"));
+        Files.deleteIfExists(entry.path().resolveSibling("published"));
+        Files.deleteIfExists(entry.path().resolveSibling("published.tmp"));
         Files.deleteIfExists(entry.path().getParent());
     }
 
     public StoredFile get(String fileId) { return files.get(fileId); }
     public Collection<StoredFile> all() { return files.values().stream().filter(StoredFile::shareable).toList(); }
 
-    @Override public synchronized void close() throws IOException {
+    public synchronized void evict(String fileId) throws IOException {
+        StoredFile existing = files.remove(fileId);
+        if (existing != null) {
+            existing.channel.close();
+        }
+        Path directory = root.resolve(fileId).normalize();
+        if (!directory.startsWith(root) || !Files.exists(directory)) return;
+        Files.deleteIfExists(directory.resolve("content.bin"));
+        Files.deleteIfExists(directory.resolve("metadata.torrent.json"));
+        Files.deleteIfExists(directory.resolve("metadata.torrent.json.tmp"));
+        Files.deleteIfExists(directory.resolve("bitfield.bin"));
+        Files.deleteIfExists(directory.resolve("bitfield.bin.tmp"));
+        Files.deleteIfExists(directory.resolve("published"));
+        Files.deleteIfExists(directory.resolve("published.tmp"));
+        Files.deleteIfExists(directory);
+    }
+
+    @Override
+    public synchronized void close() throws IOException {
         closed = true;
         IOException failure = null;
-        for (var file : files.values()) try { file.channel.close(); }
-        catch (IOException e) { if (failure == null) failure = e; else failure.addSuppressed(e); }
+        for (var file : files.values()) {
+            try { file.channel.close(); }
+            catch (IOException e) { if (failure == null) failure = e; else failure.addSuppressed(e); }
+        }
         if (failure != null) throw failure;
     }
 
@@ -91,40 +160,66 @@ public final class ChunkStore implements AutoCloseable {
         private final FileChannel channel;
         private final BitSet available = new BitSet();
         private volatile boolean shareable;
-        private final java.util.concurrent.atomic.LongAdder uploaded = new java.util.concurrent.atomic.LongAdder();
-        private final java.util.concurrent.atomic.LongAdder downloaded = new java.util.concurrent.atomic.LongAdder();
-        private final Map<String,long[]> transfers = new HashMap<>();
-        public synchronized void recordUploaded(String peerId,int bytes) {
-            uploaded.add(bytes); transfers.computeIfAbsent(peerId,k->new long[2])[0]+=bytes;
-        }
-        public synchronized void recordDownloaded(String peerId,int bytes) {
-            downloaded.add(bytes); transfers.computeIfAbsent(peerId,k->new long[2])[1]+=bytes;
-        }
-        public record Counters(long uploaded,long downloaded,List<TransferReport> transfers) {}
-        public synchronized Counters counters() {
-            return new Counters(uploaded.sum(),downloaded.sum(),transfers.entrySet().stream()
-                    .map(e->new TransferReport(e.getKey(),e.getValue()[0],e.getValue()[1])).toList());
-        }
-        public long uploadedBytes() { return uploaded.sum(); }
-        public long downloadedBytes() { return downloaded.sum(); }
 
         private StoredFile(TorrentMetadata metadata, Path path, FileChannel channel, boolean shareable) {
-            this.metadata = metadata; this.path = path; this.channel = channel;
+            this.metadata = metadata;
+            this.path = path;
+            this.channel = channel;
             this.shareable = shareable;
         }
+
         public boolean shareable() { return shareable; }
-        public void announce() { shareable = true; }
+
+        public synchronized void announce() throws IOException {
+            Path marker = path.resolveSibling("published");
+            if (!Files.exists(marker)) {
+                Path temporary = path.resolveSibling("published.tmp");
+                Files.write(temporary, new byte[]{1});
+                forceAndReplace(temporary, marker);
+            }
+            shareable = true;
+        }
+
         public TorrentMetadata metadata() { return metadata; }
         public Path path() { return path; }
+
         public synchronized Set<Integer> availableChunks() {
             Set<Integer> result = new HashSet<>();
             available.stream().forEach(result::add);
             return Set.copyOf(result);
         }
+
         public synchronized boolean complete() { return available.cardinality() == metadata.totalChunks(); }
         public synchronized boolean hasChunk(int index) { return index >= 0 && available.get(index); }
 
-        public void writeVerified(int index, byte[] bytes) throws IOException {
+        private void restore(boolean existingContent) throws IOException {
+            Path bitfield = path.resolveSibling("bitfield.bin");
+            if (Files.exists(bitfield)) {
+                try (var input = Files.newInputStream(bitfield)) {
+                    available.or(BitSet.valueOf(input.readNBytes((metadata.totalChunks() + 7) / 8)));
+                }
+                available.clear(metadata.totalChunks(), Math.max(metadata.totalChunks(), available.length()));
+            } else if (existingContent) {
+                available.set(0, metadata.totalChunks());
+            }
+            for (int index = available.nextSetBit(0); index >= 0; index = available.nextSetBit(index + 1)) {
+                try {
+                    if (!Hashing.sha256(readChunk(index)).equals(metadata.chunkHashes().get(index)))
+                        available.clear(index);
+                } catch (EOFException error) {
+                    available.clear(index);
+                }
+            }
+            persist(available);
+        }
+
+        private void persist(BitSet bits) throws IOException {
+            Path temporary = path.resolveSibling("bitfield.bin.tmp");
+            Files.write(temporary, bits.toByteArray());
+            forceAndReplace(temporary, path.resolveSibling("bitfield.bin"));
+        }
+
+        public synchronized void writeVerified(int index, byte[] bytes) throws IOException {
             if (bytes.length != metadata.chunkLength(index)
                     || !Hashing.sha256(bytes).equals(metadata.chunkHashes().get(index)))
                 throw new IOException("Chunk length/hash mismatch");
@@ -135,8 +230,13 @@ public final class ChunkStore implements AutoCloseable {
                 if (written <= 0) throw new IOException("No progress writing chunk");
                 offset += written;
             }
-            synchronized (this) { available.set(index); }
+            channel.force(true);
+            BitSet next = (BitSet) available.clone();
+            next.set(index);
+            persist(next);
+            available.set(index);
         }
+
         public byte[] readChunk(int index) throws IOException {
             if (!hasChunk(index)) throw new FileNotFoundException("Chunk not available");
             byte[] bytes = new byte[metadata.chunkLength(index)];

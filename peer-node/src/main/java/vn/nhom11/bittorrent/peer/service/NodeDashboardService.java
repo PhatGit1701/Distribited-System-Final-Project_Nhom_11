@@ -1,6 +1,7 @@
 package vn.nhom11.bittorrent.peer.service;
 import vn.nhom11.bittorrent.peer.event.NodeEventHub;
 import vn.nhom11.bittorrent.peer.client.HttpTrackerClient;
+import vn.nhom11.bittorrent.peer.repository.ChunkStore;
 
 import org.springframework.stereotype.Service;
 import vn.nhom11.bittorrent.shared.*;
@@ -15,16 +16,22 @@ public class NodeDashboardService implements AutoCloseable {
     private final PeerRuntime runtime;
     private final HttpTrackerClient tracker;
     private final ParallelDownloadManager downloader;
+    private final ChunkStore store;
     private final NodeEventHub events;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> new Thread(r, "node-download-coordinator"));
     private Job job;
 
-    public NodeDashboardService(PeerRuntime runtime, HttpTrackerClient tracker, ParallelDownloadManager downloader, NodeEventHub events) {
-        this.runtime = runtime; this.tracker = tracker; this.downloader = downloader; this.events = events;
+    public NodeDashboardService(PeerRuntime runtime, HttpTrackerClient tracker, ParallelDownloadManager downloader, ChunkStore store, NodeEventHub events) {
+        this.runtime = runtime; this.tracker = tracker; this.downloader = downloader; this.store = store; this.events = events;
     }
     public synchronized NodeEventHub.DownloadView start(String fileId) throws IOException {
         if (job != null) throw new AppException(ErrorCode.DOWNLOAD_CONFLICT, "Another download is active");
         TorrentMetadata metadata = tracker.metadata(fileId);
+        var existing = store.get(fileId);
+        if (existing != null && existing.complete()) {
+            // Re-downloading an already completed file on the dashboard starts a fresh network transfer
+            store.evict(fileId);
+        }
         Job next = new Job(fileId, new AtomicBoolean());
         NodeEventHub.DownloadView view = events.begin(metadata);
         job = next;

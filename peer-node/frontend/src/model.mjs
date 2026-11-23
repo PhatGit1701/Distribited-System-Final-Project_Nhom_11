@@ -88,3 +88,12 @@ export function transferStats(metadata, chunks = []) {
   }
   return { verifiedBytes, verifiedChunks, activeChunks, percent: metadata.fileSize === 0 ? 100 : verifiedBytes / metadata.fileSize * 100 };
 }
+
+export function chunkAvailability(state, fileId, index) {
+  const count = state?.status === 'ready' && state.data?.fileId === fileId
+    ? state.data.availability?.[index] : null;
+  if (!Number.isInteger(count) || count < 0) {
+    return { count: null, className: 'availability-unknown', label: state?.status === 'loading' ? 'Loading sources' : state?.status === 'error' ? 'Source count unavailable' : 'Sources unknown' };
+  }
+  return { count, className: count === 0 ? 'availability-zero' : count === 1 ? 'availability-scarce' : 'availability-many', label: `${count} live source${count === 1 ? '' : 's'}` };
+}

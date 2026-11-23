@@ -6,7 +6,6 @@ import { subscribeToNodeEvents } from './eventStream.mjs';
 
 export function useNode() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [session, setSession] = useState(null);
   const [initializing, setInitializing] = useState(true);
   const [connection, setConnection] = useState('offline');
   const [notice, setNotice] = useState(null);
@@ -14,25 +13,20 @@ export function useNode() {
   const syncRef = useRef(async () => {});
 
   const handleError = useCallback((error) => {
-    if (error.status === 401) {
-      setSession(null);
-      dispatch({ type: 'RESET' });
-      setNotice({ kind: 'error', text: error.message || 'Your node session has expired. Sign in to reconnect.' });
-    } else setNotice({ kind: 'error', text: error.message || 'The node could not be reached.' });
+    setNotice({ kind: 'error', text: error.message || 'The node could not be reached.' });
   }, []);
 
   useEffect(() => {
     let active = true;
     const restore = async () => {
-      const results = await Promise.allSettled([request('/status'), request('/session')]);
-      if (!active) return;
-      if (results[0].status === 'fulfilled') dispatch({ type: 'NODE', node: results[0].value });
-      else setNotice({ kind: 'error', text: 'The local node is unavailable. Check that the peer process is running.' });
-      if (results[1].status === 'fulfilled') {
-        setSession(results[1].value);
-        dispatch({ type: 'NODE', node: results[1].value.node });
+      try {
+        const node = await request('/status');
+        if (active) dispatch({ type: 'NODE', node });
+      } catch {
+        if (active) setNotice({ kind: 'error', text: 'The local node is unavailable. Check that the peer process is running.' });
+      } finally {
+        if (active) setInitializing(false);
       }
-      setInitializing(false);
     };
     restore();
     return () => { active = false; };
@@ -48,7 +42,6 @@ export function useNode() {
   }, []);
 
   useEffect(() => {
-    if (!session?.csrfToken) { setConnection('offline'); return; }
     let active = true;
     let generation = 0;
     let socketReady = false;
@@ -80,8 +73,6 @@ export function useNode() {
         subscribeToNodeEvents(client, {
           isActive: () => active,
           onSync: () => {
-            // SYNC is sent after the broker has registered SUBSCRIBE. Only now
-            // can a snapshot and the following buffered events close the gap.
             socketReady = true;
             synchronize();
           },
@@ -104,21 +95,7 @@ export function useNode() {
       syncRef.current = async () => {};
       client.deactivate();
     };
-  }, [session?.csrfToken, handleError]);
-
-  const authenticate = async (credentials) => {
-    setBusy('session');
-    try {
-      const value = await request('/session', { method: 'POST', body: credentials });
-      dispatch({ type: 'RESET', node: value.node });
-      setSession(value);
-      setNotice({ kind: 'success', text: `Connected as ${value.node.username || credentials.username}.` });
-      return true;
-    } catch (error) {
-      setNotice({ kind: 'error', text: error.message });
-      return false;
-    } finally { setBusy(''); }
-  };
+  }, [handleError]);
 
   const refresh = useCallback(async () => {
     await syncRef.current();
@@ -127,7 +104,7 @@ export function useNode() {
   const mutate = async (key, path, method, body, success) => {
     setBusy(key);
     try {
-      const result = await request(path, { method, body, token: session?.csrfToken });
+      const result = await request(path, { method, body });
       if (success) setNotice({ kind: 'success', text: success });
       await refresh();
       return result;
@@ -143,19 +120,10 @@ export function useNode() {
     return mutate('publish', '/publish', 'POST', form, `Published ${file.name} to the tracker.`);
   };
 
-  const logout = async () => {
-    setBusy('session');
-    try {
-      await request('/session', { method: 'DELETE', token: session?.csrfToken });
-      setSession(null);
-      dispatch({ type: 'RESET' });
-      setNotice({ kind: 'success', text: 'Browser session disconnected. The peer node continues running.' });
-    } catch (error) { handleError(error); }
-    finally { setBusy(''); }
-  };
+  const session = { csrfToken: 'local' };
 
   return {
-    state, session, initializing, connection, notice, busy, authenticate, refresh, publish, logout,
+    state, session, initializing, connection, notice, busy, refresh, publish,
     dismissNotice: () => setNotice(null),
     startDownload: fileId => mutate(fileId, '/downloads', 'POST', { fileId }),
     cancelDownload: fileId => mutate(fileId, `/downloads/${encodeURIComponent(fileId)}`, 'DELETE'),

@@ -1,13 +1,6 @@
 server:
   port: ${TRACKER_PORT:8080}
-spring:
-  config:
-    import: optional:file:./.env[.properties]
-  profiles:
-    default: prod
-  jpa:
-    open-in-view: false
 tracker:
-  jwt:
-    secret: ${TRACKER_JWT_SECRET:}
-    ttl-seconds: ${TRACKER_JWT_TTL:3600}
+  swarm:
+    ttl-seconds: ${TRACKER_SWARM_TTL_SECONDS:20}
+    prune-ms: ${TRACKER_SWARM_PRUNE_MS:5000}

@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNode } from './useNode.js';
 import { request } from './api.mjs';
 import { selectAvailableFile } from './selection.mjs';
-import { chunkDetails, transferStats } from './model.mjs';
+import { chunkDetails, transferStats, chunkAvailability } from './model.mjs';
+import { useAvailability } from './useAvailability.js';
 
 function Icon({ name, size = 20, ...props }) {
   const paths = {
@@ -26,7 +27,6 @@ function Icon({ name, size = 20, ...props }) {
     clock: <><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></>,
     search: <><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>,
     info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></>,
-    logout: <><path d="M9 3H4v18h5M14 7l5 5-5 5M8 12h11"/></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{paths[name] || paths.grid}</svg>;
 }
@@ -51,37 +51,24 @@ function Badge({ status, children, className = '' }) {
   return <span className={`badge status-${String(status || '').toLowerCase()} ${className}`}><i />{children || statusText[status] || status || 'Unknown'}</span>;
 }
 
-function Modal({ title, eyebrow, children, onClose, wide = false }) {
+function Modal({ title, eyebrow, children, onClose, wide = false, dismissOnBackdrop = true, busy = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const previous = document.activeElement;
     ref.current.showModal();
     return () => previous?.focus();
   }, []);
-  return <dialog ref={ref} className={`modal ${wide ? 'modal-wide' : ''}`} onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="modal-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><Icon name="close" /></button></div>
+  return <dialog ref={ref} className={`modal ${wide ? 'modal-wide' : ''}`} onCancel={event => {
+    event.preventDefault();
+    if (dismissOnBackdrop && !busy) onClose();
+  }} onClick={event => {
+    if (!dismissOnBackdrop || busy || event.target !== event.currentTarget) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+  }}>
+    <div className="modal-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Close dialog" disabled={busy} onClick={onClose}><Icon name="close" /></button></div>
     {children}
   </dialog>;
-}
-
-function AuthModal({ onClose, authenticate, busy, boundUsername, error }) {
-  const [register, setRegister] = useState(false);
-  const submit = async event => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    if (await authenticate({ username: String(form.get('username')).trim(), password: form.get('password'), register })) onClose();
-  };
-  return <Modal title="Connect your node" eyebrow="A place in the swarm" onClose={onClose}>
-    <p className="modal-intro">Sign in to the tracker to discover files and exchange verified chunks with other peers.</p>
-    <div className="segmented" aria-label="Account action"><button type="button" className={!register ? 'selected' : ''} onClick={() => setRegister(false)}>Sign in</button><button type="button" className={register ? 'selected' : ''} onClick={() => setRegister(true)}>Create account</button></div>
-    <form onSubmit={submit} className="form-stack">
-      <label>Username<input name="username" autoComplete="username" placeholder="e.g. alice" defaultValue={boundUsername || ''} required minLength={3} maxLength={40} pattern="[a-zA-Z0-9_]{3,40}" title="3–40 letters, digits, or underscores" autoFocus /></label>
-      <label>Password<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} placeholder={register ? 'At least 8 characters' : 'Your tracker password'} required minLength={register ? 8 : 1} /></label>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="button primary full" disabled={busy === 'session'}>{busy === 'session' ? 'Connecting…' : register ? 'Create account & connect' : 'Sign in & connect'}<Icon name="arrow" size={17} /></button>
-    </form>
-    <div className="security-note"><Icon name="shield" size={16} /><span>Your session stays on this local node.</span></div>
-  </Modal>;
 }
 
 function PublishModal({ onClose, publish, busy, onPublished, error }) {
@@ -113,12 +100,13 @@ function HashValue({ value, label }) {
   return <div className="hash-field"><span>{label}</span><div><code>{value || 'Not available yet'}</code>{value && <button className="icon-button" type="button" aria-label={`Copy ${label}`} onClick={async () => { try { await navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { setCopied(false); } }}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}</div></div>;
 }
 
-function Inspector({ metadata, chunk, index, download, onClose }) {
+function Inspector({ metadata, chunk, index, download, availability, onClose }) {
   const details = chunkDetails(metadata, chunk, index);
   if (!details) return null;
   return <section className="inspector" aria-label={`Chunk ${index} inspector`}>
     <div className="inspector-title"><div><span className="eyebrow">CHUNK INSPECTOR</span><h3>Chunk <span className="mono">{String(index).padStart(3, '0')}</span><Badge status={details.status} /></h3></div><button className="icon-button" type="button" aria-label="Close chunk inspector" onClick={onClose}><Icon name="close" size={17} /></button></div>
     <dl className="detail-grid">
+      <div><dt>Swarm availability</dt><dd>{chunkAvailability(availability, metadata.fileId, index).label}</dd></div>
       <div><dt>Byte offset</dt><dd>{details.offset.toLocaleString()} <small>B</small></dd></div>
       <div><dt>Chunk length</dt><dd>{details.length.toLocaleString()} <small>B</small></dd></div>
       <div><dt>Download time</dt><dd>{details.downloadDurationMs || details.status === 'COMPLETED' ? `${details.downloadDurationMs.toLocaleString()} ms` : '—'}</dd></div>
@@ -132,8 +120,11 @@ function Inspector({ metadata, chunk, index, download, onClose }) {
   </section>;
 }
 
-function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, session, busy, startDownload, cancelDownload, openAuth, connection }) {
+function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, busy, startDownload, cancelDownload, connection, availability }) {
   const [page, setPage] = useState(0);
+  const [mode, setMode] = useState('progress');
+  const unavailable = metadata && availability?.status === 'ready' && availability.data?.fileId === metadata.fileId
+    ? availability.data.availability.filter((count, index) => index < metadata.totalChunks && count === 0).length : 0;
   useEffect(() => { setPage(0); }, [metadata?.fileId]);
   const chunks = download?.chunks || [];
   const chunkMap = useMemo(() => new Map(chunks.map(chunk => [chunk.chunkIndex, chunk])), [chunks]);
@@ -161,32 +152,37 @@ function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, sess
     {metadata ? <>
       <div className="transfer-file"><span className="file-icon"><Icon name="file" /></span><div><h3 title={metadata.fileName}>{metadata.fileName}</h3><p>{bytes(metadata.fileSize)} <span>·</span> {bytes(metadata.chunkSize)} per chunk <span>·</span> <span className="mono">{short(metadata.fileId)}</span></p></div><Badge status={download?.status || 'PENDING'}>{download ? undefined : 'Ready to download'}</Badge></div>
       <div className="transfer-progress"><div><span><strong>{Math.round(stats.percent)}%</strong> verified</span><span className="mono">{stats.verifiedChunks} / {metadata.totalChunks}</span></div><div className="progress-track" role="progressbar" aria-label="Verified chunks" aria-valuenow={Math.round(stats.percent)} aria-valuemin="0" aria-valuemax="100"><span style={{ width: `${stats.percent}%` }} /></div><div className="progress-meta"><span>{bytes(stats.verifiedBytes)} of {bytes(metadata.fileSize)}</span><span>{stats.activeChunks ? `${stats.activeChunks} chunks in flight` : completed ? 'All chunks verified' : active ? 'Waiting for peers' : 'SHA-256 verification'}</span></div></div>
-      <div className="matrix-legend">{['COMPLETED', 'DOWNLOADING', 'VERIFYING', 'PENDING', 'FAILED_RETRYING'].map(status => <span key={status}><i className={`chunk-${status.toLowerCase()}`} />{statusText[status]}</span>)}</div>
+      <div className="matrix-mode" role="group" aria-label="Chunk matrix mode">{['progress', 'availability'].map(value => <button type="button" key={value} className="button small-button" aria-pressed={mode === value} onClick={() => setMode(value)}>{value === 'progress' ? 'Progress' : 'Availability'}</button>)}</div>
+      {unavailable > 0 && <div className="transfer-error" role="status"><Icon name="info" size={17} /><span>{unavailable} chunk{unavailable === 1 ? ' has' : 's have'} no live source. Peers must return or share these chunks before they can be downloaded.</span></div>}
+      {mode === 'availability' && availability.status !== 'ready' && <p className="availability-status" role="status">{availability.status === 'error' ? `Availability could not be loaded: ${availability.error}. Retrying automatically.` : 'Loading live source counts…'}</p>}
+      <div className="matrix-legend">{mode === 'progress' ? ['COMPLETED', 'DOWNLOADING', 'VERIFYING', 'PENDING', 'FAILED_RETRYING'].map(status => <span key={status}><i className={`chunk-${status.toLowerCase()}`} />{statusText[status]}</span>) : [['zero', '0 sources'], ['scarce', '1 source'], ['many', '2+ sources'], ['unknown', 'Unknown']].map(([key, label]) => <span key={key}><i className={`availability-${key}`} />{label}</span>)}</div>
       <div className="chunk-grid" role="group" aria-label="Numbered chunks. Use arrow keys to move; click or press Enter to inspect.">
         {Array.from({ length: Math.min(pageSize, Math.max(0, metadata.totalChunks - page * pageSize)) }, (_, position) => {
           const index = position + page * pageSize;
           const status = chunkMap.get(index)?.status || 'PENDING';
-          return <button key={index} type="button" id={`chunk-${index}`} className={`chunk-cell chunk-${status.toLowerCase()} ${selectedChunk === index ? 'chunk-selected' : ''}`} aria-label={`Chunk ${index}, ${statusText[status] || status}`} aria-pressed={selectedChunk === index} title={`Chunk ${index} · ${statusText[status] || status}`} onClick={() => setSelectedChunk(index)} onKeyDown={event => onKeyDown(event, index)}>{String(index).padStart(2, '0')}</button>;
+          const sources = chunkAvailability(availability, metadata.fileId, index);
+          const label = mode === 'availability' ? sources.label : statusText[status] || status;
+          return <button key={index} type="button" id={`chunk-${index}`} className={`chunk-cell ${mode === 'availability' ? `${sources.className} availability-cell` : `chunk-${status.toLowerCase()}`} ${selectedChunk === index ? 'chunk-selected' : ''}`} aria-label={`Chunk ${index}, ${label}`} aria-pressed={selectedChunk === index} title={`Chunk ${index} · ${label}`} onClick={() => setSelectedChunk(index)} onKeyDown={event => onKeyDown(event, index)}>{mode === 'availability' ? <><small>#{index}</small><strong>{sources.count ?? '?'}</strong></> : String(index).padStart(2, '0')}</button>;
         })}
         {metadata.totalChunks === 0 && <p className="empty-inline">This empty file has no chunks.</p>}
       </div>
       {pageCount > 1 && <div className="matrix-pagination"><button type="button" className="text-button" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>Chunks {page * pageSize}–{Math.min(metadata.totalChunks, (page + 1) * pageSize) - 1}</span><button type="button" className="text-button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Next</button></div>}
       <div className="matrix-help"><Icon name="info" size={14} /><span>Select a chunk to inspect its source, hashes, and transfer history.</span></div>
-      {selectedChunk !== null && <Inspector metadata={metadata} chunk={chunkMap.get(selectedChunk)} index={selectedChunk} download={download} onClose={() => setSelectedChunk(null)} />}
+      {selectedChunk !== null && <Inspector metadata={metadata} chunk={chunkMap.get(selectedChunk)} index={selectedChunk} download={download} availability={availability} onClose={() => setSelectedChunk(null)} />}
       {download?.error && <div className="transfer-error" role="alert"><Icon name="info" size={17} /><span>{download.error}</span></div>}
-      <div className="transfer-actions"><span><Icon name="shield" size={14} />Integrity checked, chunk by chunk</span><div>{completed && <a className="button small-button primary" href={`/api/node/files/${encodeURIComponent(metadata.fileId)}`} download><Icon name="download" size={16} />Save file</a>}{active ? <button className="button small-button" disabled={!!busy} onClick={() => cancelDownload(metadata.fileId)}><Icon name="pause" size={15} />Cancel transfer</button> : !completed && <button className="button small-button primary" disabled={!!busy} onClick={() => session ? startDownload(metadata.fileId) : openAuth()}><Icon name="download" size={16} />{busy === metadata.fileId ? 'Starting…' : ['FAILED', 'CANCELLED'].includes(download?.status) ? 'Retry download' : 'Download file'}</button>}</div></div>
+      <div className="transfer-actions"><span><Icon name="shield" size={14} />Integrity checked, chunk by chunk</span><div>{completed && <><a className="button small-button primary" href={`/api/node/files/${encodeURIComponent(metadata.fileId)}`} download><Icon name="download" size={16} />Save file</a><button className="button small-button" disabled={!!busy} onClick={() => startDownload(metadata.fileId)}><Icon name="refresh" size={15} />Re-download from swarm</button></>}{active ? <button className="button small-button" disabled={!!busy} onClick={() => cancelDownload(metadata.fileId)}><Icon name="pause" size={15} />Cancel transfer</button> : !completed && <button className="button small-button primary" disabled={!!busy} onClick={() => startDownload(metadata.fileId)}><Icon name="download" size={16} />{busy === metadata.fileId ? 'Starting…' : ['FAILED', 'CANCELLED'].includes(download?.status) ? 'Retry download' : 'Download file'}</button>}</div></div>
     </> : <div className="empty-state matrix-empty"><span className="empty-matrix" aria-hidden="true">{Array.from({ length: 20 }, (_, i) => <i key={i} />)}</span><h3>Every chunk tells a story.</h3><p>Select a file from the directory to follow its journey through the swarm.</p></div>}
   </section>;
 }
 
-function Directory({ torrents, downloads, selectedId, setSelectedId, session, onPublish, openAuth, refresh, initializing }) {
+function Directory({ torrents, downloads, selectedId, setSelectedId, onPublish, refresh, initializing }) {
   const [query, setQuery] = useState('');
   const filtered = torrents.filter(file => file.fileName.toLowerCase().includes(query.toLowerCase()));
-  return <section id="directory" className="panel directory-panel"><div className="panel-heading"><div className="section-title"><span className="title-icon"><Icon name="file" size={18} /></span><h2>File directory</h2><span className="count-pill">{torrents.length}</span></div><button className="icon-button" type="button" aria-label="Refresh directory" onClick={refresh} disabled={!session}><Icon name="refresh" size={17} /></button></div>
+  return <section id="directory" className="panel directory-panel"><div className="panel-heading"><div className="section-title"><span className="title-icon"><Icon name="file" size={18} /></span><h2>File directory</h2><span className="count-pill">{torrents.length}</span></div><button className="icon-button" type="button" aria-label="Refresh directory" onClick={refresh}><Icon name="refresh" size={17} /></button></div>
     <div className="directory-search"><Icon name="search" size={16} /><input aria-label="Search files" placeholder="Find a file in the swarm…" value={query} onChange={event => setQuery(event.target.value)} /></div>
     <div className="directory-label"><span>NAME / SIZE</span><span>STATE</span></div>
-    <div className="file-list">{filtered.map(file => <button type="button" key={file.fileId} className={`file-row ${file.fileId === selectedId ? 'selected' : ''}`} onClick={() => setSelectedId(file.fileId)} aria-pressed={file.fileId === selectedId}><span className="file-icon"><Icon name="file" size={20} /></span><span className="file-info"><strong title={file.fileName}>{file.fileName}</strong><span>{bytes(file.fileSize)} <b>·</b> {file.totalChunks} chunks</span></span><span className={`file-state ${exportStatuses.has(downloads[file.fileId]?.status) ? 'is-seeding' : ''}`}>{exportStatuses.has(downloads[file.fileId]?.status) ? <Icon name="check" size={16} /> : activeStatuses.has(downloads[file.fileId]?.status) ? <Icon name="transfer" size={16} /> : <Icon name="arrow" size={16} />}</span></button>)}{!filtered.length && <div className="empty-state directory-empty"><Icon name="network" size={30} /><h3>{initializing ? 'Finding your node…' : query ? 'No matching files' : session ? 'The swarm is ready.' : 'Join the swarm.'}</h3><p>{query ? 'Try a different file name.' : session ? 'Publish a file or wait for another peer to share one.' : 'Sign in to discover and share files with connected peers.'}</p>{!session && !initializing && <button className="text-button" onClick={openAuth}>Connect your account <Icon name="arrow" size={14} /></button>}</div>}</div>
-    <div className="publish-callout"><span className="title-icon violet"><Icon name="upload" size={20} /></span><div><strong>Have something to share?</strong><p>Make a file available to your peers.</p></div><button type="button" className="icon-button publish-plus" aria-label="Publish a file" onClick={session ? onPublish : openAuth}><Icon name="plus" size={20} /></button></div>
+    <div className="file-list">{filtered.map(file => <button type="button" key={file.fileId} className={`file-row ${file.fileId === selectedId ? 'selected' : ''}`} onClick={() => setSelectedId(file.fileId)} aria-pressed={file.fileId === selectedId}><span className="file-icon"><Icon name="file" size={20} /></span><span className="file-info"><strong title={file.fileName}>{file.fileName}</strong><span>{bytes(file.fileSize)} <b>·</b> {file.totalChunks} chunks</span></span><span className={`file-state ${exportStatuses.has(downloads[file.fileId]?.status) ? 'is-seeding' : ''}`}>{exportStatuses.has(downloads[file.fileId]?.status) ? <Icon name="check" size={16} /> : activeStatuses.has(downloads[file.fileId]?.status) ? <Icon name="transfer" size={16} /> : <Icon name="arrow" size={16} />}</span></button>)}{!filtered.length && <div className="empty-state directory-empty"><Icon name="network" size={30} /><h3>{initializing ? 'Finding your node…' : query ? 'No matching files' : 'The swarm is ready.'}</h3><p>{query ? 'Try a different file name.' : 'Publish a file or wait for another peer to share one.'}</p></div>}</div>
+    <div className="publish-callout"><span className="title-icon violet"><Icon name="upload" size={20} /></span><div><strong>Have something to share?</strong><p>Make a file available to your peers.</p></div><button type="button" className="icon-button publish-plus" aria-label="Publish a file" onClick={onPublish}><Icon name="plus" size={20} /></button></div>
   </section>;
 }
 
@@ -222,6 +218,7 @@ export function App() {
   const [navigation, setNavigation] = useState('Overview');
   const metadata = state.torrents.find(file => file.fileId === selectedId) || state.downloads[selectedId]?.metadata || null;
   const download = state.downloads[selectedId];
+  const availability = useAvailability(selectedId, session?.csrfToken, peerRevision, node.handleError);
 
   useEffect(() => {
     setSelectedId(selectAvailableFile(state.torrents, selectedId));
@@ -229,7 +226,7 @@ export function App() {
   useEffect(() => { setSelectedChunk(null); }, [selectedId]);
   useEffect(() => {
     setPeers([]);
-    if (!session || !selectedId) return;
+    if (!selectedId) return;
     let active = true;
     let missing = false;
     const controller = new AbortController();
@@ -254,42 +251,39 @@ export function App() {
     load();
     const timer = setInterval(load, 6000);
     return () => { active = false; controller.abort(); clearInterval(timer); };
-  }, [selectedId, session?.csrfToken, peerRevision, node.handleError]);
+  }, [selectedId, peerRevision, node.handleError]);
 
   useEffect(() => {
-    if (!session) return;
     const timer = setInterval(() => node.refresh(), 30000);
     return () => clearInterval(timer);
-  }, [session?.csrfToken, node.refresh]);
+  }, [node.refresh]);
 
   const downloads = Object.values(state.downloads);
   const verified = downloads.reduce((total, item) => total + (item.chunks || []).filter(chunk => chunk.status === 'COMPLETED').length, 0);
   const active = downloads.filter(item => activeStatuses.has(item.status)).length;
   const heartbeat = state.node?.heartbeat;
   const healthy = heartbeat?.healthy;
-  const nodeLabel = state.node?.username || 'Local node';
-  const openAuth = () => setModal('auth');
+  const nodeLabel = state.node?.username || state.node?.peerId || 'Local node';
   const refreshAll = async () => { await node.refresh(); setPeerRevision(value => value + 1); };
   const navigate = (label, anchor) => { setNavigation(label); document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
   return <div className="app-shell">
     <aside className="sidebar"><a href="#overview" className="brand" aria-label="Swarm home"><span className="brand-mark"><i/><i/><i/><i/></span><span>swarm<span className="brand-period">.</span></span></a><div className="sidebar-section-label">WORKSPACE</div><nav aria-label="Main navigation">{[['Overview', 'grid', 'overview'], ['File directory', 'file', 'directory'], ['Transfers', 'transfer', 'transfers'], ['Network', 'network', 'network'], ['Activity', 'activity', 'activity']].map(([label, icon, anchor]) => <button type="button" key={label} aria-label={label} className={navigation === label ? 'nav-active' : ''} onClick={() => navigate(label, anchor)}><Icon name={icon} size={19} /><span>{label}</span>{label === 'Transfers' && active > 0 && <b>{active}</b>}</button>)}</nav><div className="sidebar-bottom"><div className="local-badge"><span><Icon name="shield" size={19} /></span><div><strong>Local. Distributed.</strong><p>Your files. Your network.</p></div></div><div className="build-label"><i className="dot teal-dot" />PEER-TO-PEER CONSOLE <span>v1.0</span></div></div></aside>
-    <div className="main-shell"><header className="topbar"><div className="breadcrumb">Workspace<Icon name="arrow" size={13} /><strong>{navigation}</strong></div><div className="topbar-right"><span className={`connection-pill ${connection === 'live' ? 'connected' : ''}`}><i />{({ live: 'Live connection', connecting: 'Connecting', syncing: 'Syncing snapshot', reconnecting: 'Reconnecting', offline: 'Not connected' })[connection]}</span><span className="topbar-divider" />{session ? <div className="account"><span className="account-avatar">{nodeLabel.slice(0, 1).toUpperCase()}</span><div><strong>{nodeLabel}</strong><span>Peer node · {state.node?.webPort || location.port || '80'}</span></div><button type="button" className="icon-button" disabled={!!busy} aria-label="Disconnect browser session" title="Disconnect browser session" onClick={node.logout}><Icon name="logout" size={16} /></button></div> : <button type="button" className="button small-button" onClick={openAuth}><Icon name="user" size={16} />Sign in</button>}</div></header>
-    <main id="overview"><div className="page-heading"><div><div className="eyebrow"><span className="mini-line" />DISTRIBUTED BY DESIGN</div><h1>Your swarm, <span>in sync.</span></h1><p>A clear view of your files, peers, and every chunk in between.</p></div><div className="heading-actions"><button type="button" className="button" onClick={refreshAll} disabled={!session || !state.snapshotReady}><Icon name="refresh" size={16} />Refresh</button><button type="button" className="button primary" onClick={session ? () => setModal('publish') : openAuth}><Icon name="plus" size={18} />Publish file</button></div></div>
+    <div className="main-shell"><header className="topbar"><div className="breadcrumb">Workspace<Icon name="arrow" size={13} /><strong>{navigation}</strong></div><div className="topbar-right"><span className={`connection-pill ${connection === 'live' ? 'connected' : ''}`}><i />{({ live: 'Live connection', connecting: 'Connecting', syncing: 'Syncing snapshot', reconnecting: 'Reconnecting', offline: 'Not connected' })[connection]}</span><span className="topbar-divider" /><div className="account"><span className="account-avatar">{nodeLabel.slice(0, 1).toUpperCase()}</span><div><strong>{nodeLabel}</strong><span>Peer node · {state.node?.webPort || location.port || '80'}</span></div></div></div></header>
+    <main id="overview"><div className="page-heading"><div><div className="eyebrow"><span className="mini-line" />DISTRIBUTED BY DESIGN</div><h1>Your swarm, <span>in sync.</span></h1><p>A clear view of your files, peers, and every chunk in between.</p></div><div className="heading-actions"><button type="button" className="button" onClick={refreshAll} disabled={!state.snapshotReady}><Icon name="refresh" size={16} />Refresh</button><button type="button" className="button primary" onClick={() => setModal('publish')}><Icon name="plus" size={18} />Publish file</button></div></div>
     {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind === 'error' ? 'info' : 'check'} size={18} /><span>{notice.text}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={node.dismissNotice}><Icon name="close" size={16} /></button></div>}
-    <div className="node-strip"><span className="node-chip"><Icon name="network" size={16} /><strong>{nodeLabel}</strong><code title={state.node?.peerId}>{short(state.node?.peerId)}</code></span><span><i className={`dot ${healthy ? 'teal-dot' : 'amber-dot'}`} /><span title={`${state.node?.trackerUrl || 'Tracker'}\nLast successful heartbeat: ${date(heartbeat?.lastSuccess)}${heartbeat?.error ? `\n${heartbeat.error}` : ''}`}>{healthy ? 'Tracker heartbeat healthy' : session ? 'Awaiting tracker heartbeat' : 'Tracker connection requires sign in'}</span></span><span className="node-port"><span>TCP</span><code>{state.node?.tcpPort || '—'}</code><span className="node-strip-divider"/><span>WEB</span><code>{state.node?.webPort || location.port || '—'}</code></span></div>
+    <div className="node-strip"><span className="node-chip"><Icon name="network" size={16} /><strong>{nodeLabel}</strong><code title={state.node?.peerId}>{short(state.node?.peerId)}</code></span><span><i className={`dot ${healthy ? 'teal-dot' : 'amber-dot'}`} /><span title={`${state.node?.trackerUrl || 'Tracker'}\nLast successful heartbeat: ${date(heartbeat?.lastSuccess)}${heartbeat?.error ? `\n${heartbeat.error}` : ''}`}>{healthy ? 'Tracker heartbeat healthy' : 'Awaiting tracker heartbeat'}</span></span><span className="node-port"><span>TCP</span><code>{state.node?.tcpPort || '—'}</code><span className="node-strip-divider"/><span>WEB</span><code>{state.node?.webPort || location.port || '—'}</code></span></div>
     <section className="stats-grid" aria-label="Node statistics">{[
       ['Available files', state.torrents.length, 'In the tracker directory', 'file', 'violet'],
       ['Connected peers', peers.length, metadata ? 'In the selected swarm' : 'Select a file to discover', 'network', 'teal'],
       ['Verified chunks', verified, 'SHA-256 integrity checked', 'shield', 'blue'],
       ['Active transfers', active, active ? 'Chunks are on the move' : 'Ready when you are', 'transfer', 'amber'],
     ].map(([label, value, caption, icon, color]) => <article className="stat-card" key={label}><div><span>{label}</span><span className={`stat-icon ${color}`}><Icon name={icon} size={19} /></span></div><strong>{initializing ? '—' : value.toLocaleString()}</strong><p><i className={`dot ${color === 'teal' || color === 'blue' ? 'teal-dot' : ''}`} />{caption}</p></article>)}</section>
-    <div className="workspace-grid"><Directory torrents={state.torrents} downloads={state.downloads} selectedId={selectedId} setSelectedId={setSelectedId} session={session} onPublish={() => setModal('publish')} openAuth={openAuth} refresh={refreshAll} initializing={initializing} /><ChunkMatrix metadata={metadata} download={download} selectedChunk={selectedChunk} setSelectedChunk={setSelectedChunk} session={session} busy={busy} startDownload={node.startDownload} cancelDownload={node.cancelDownload} openAuth={openAuth} connection={connection} /></div>
+    <div className="workspace-grid"><Directory torrents={state.torrents} downloads={state.downloads} selectedId={selectedId} setSelectedId={setSelectedId} onPublish={() => setModal('publish')} refresh={refreshAll} initializing={initializing} /><ChunkMatrix metadata={metadata} download={download} selectedChunk={selectedChunk} setSelectedChunk={setSelectedChunk} busy={busy} startDownload={node.startDownload} cancelDownload={node.cancelDownload} connection={connection} availability={availability} /></div>
     <PeerTable peers={peers} metadata={metadata} node={state.node} loading={peerLoading} onRefresh={() => setPeerRevision(value => value + 1)} />
     <Console events={state.events} connection={connection} sequence={state.sequence} />
     <footer className="page-footer"><span><span className="footer-brand">swarm.</span> Small pieces. Stronger together.</span><span><Icon name="shield" size={13} />SHA-256 verified transfers<span className="footer-dot">·</span>Running on your machine</span></footer>
     </main></div>
-    {modal === 'auth' && <AuthModal onClose={() => setModal(null)} authenticate={node.authenticate} busy={busy} boundUsername={state.node?.username} error={notice?.kind === 'error' ? notice.text : null} />}
     {modal === 'publish' && <PublishModal onClose={() => setModal(null)} publish={node.publish} busy={busy} onPublished={setSelectedId} error={notice?.kind === 'error' ? notice.text : null} />}
   </div>;
 }
