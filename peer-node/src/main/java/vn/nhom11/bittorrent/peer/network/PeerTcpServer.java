@@ -16,9 +16,15 @@ public final class PeerTcpServer implements Runnable, AutoCloseable {
     private static final int MAX_QUEUE = 128;
     private static final int READ_TIMEOUT_MS = 5000;
 
+    public interface UploadListener {
+        void onChunkUploaded(String fileName, int chunkIndex, int bytes, String remotePeer, String remoteAddress);
+    }
+
     private final int requestedPort;
     private final ChunkStore store;
     private final TitForTatManager policy;
+    private final BandwidthLimiter uploadLimiter;
+    private final UploadListener uploadListener;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final ExecutorService workers = new ThreadPoolExecutor(
             MAX_WORKERS, MAX_WORKERS, 0L, TimeUnit.MILLISECONDS,
@@ -30,9 +36,19 @@ public final class PeerTcpServer implements Runnable, AutoCloseable {
     private Thread dispatcher;
 
     public PeerTcpServer(int port, ChunkStore store, TitForTatManager policy) {
+        this(port, store, policy, null, null);
+    }
+
+    public PeerTcpServer(int port, ChunkStore store, TitForTatManager policy, BandwidthLimiter uploadLimiter) {
+        this(port, store, policy, uploadLimiter, null);
+    }
+
+    public PeerTcpServer(int port, ChunkStore store, TitForTatManager policy, BandwidthLimiter uploadLimiter, UploadListener uploadListener) {
         this.requestedPort = port;
         this.store = store;
         this.policy = policy;
+        this.uploadLimiter = uploadLimiter;
+        this.uploadListener = uploadListener;
     }
 
     public synchronized void start() throws IOException {
@@ -68,7 +84,7 @@ public final class PeerTcpServer implements Runnable, AutoCloseable {
                     socket.setSoTimeout(READ_TIMEOUT_MS);
                     workers.execute(() -> {
                         try {
-                            new PeerConnectionWorker(socket, store, policy).run();
+                            new PeerConnectionWorker(socket, store, policy, uploadLimiter, uploadListener).run();
                         } finally {
                             closeQuietly(socket);
                             clients.remove(socket);

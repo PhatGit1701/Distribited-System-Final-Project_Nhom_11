@@ -38,7 +38,12 @@ public final class ParallelDownloadManager implements AutoCloseable {
     private volatile AtomicBoolean preparing;
     private volatile List<ChunkDownloadState> lastStates = List.of();
     private volatile boolean closed;
+    private volatile Integer customRotationOffset;
     private final Set<String> announcedComplete = new HashSet<>();
+
+    public void initialRotationOffset(int offset) {
+        this.customRotationOffset = Math.max(0, offset);
+    }
 
     public ParallelDownloadManager(PeerIdentity self, ChunkStore store, TrackerGateway tracker,
                                    TitForTatManager policy, DownloadSettings settings, Consumer<ChunkDownloadState> events) {
@@ -106,7 +111,9 @@ public final class ParallelDownloadManager implements AutoCloseable {
         try {
             advertise(session.file);
             session.refresh();
-            session.initialize();
+            int total = Math.max(1, session.file.metadata().totalChunks());
+            int offset = customRotationOffset != null ? customRotationOffset : Math.floorMod(self.peerId().hashCode(), total);
+            session.initialize(offset);
             for (int i = 0; i < 5; i++) {
                 session.completion.submit(() -> {
                     session.work();
@@ -256,6 +263,10 @@ public final class ParallelDownloadManager implements AutoCloseable {
         }
 
         void initialize() {
+            initialize(0);
+        }
+
+        void initialize(int rotationOffset) {
             var missing = new ArrayList<Integer>();
             for (int i = 0; i < chunks.size(); i++) {
                 if (file.hasChunk(i)) {
@@ -274,14 +285,19 @@ public final class ParallelDownloadManager implements AutoCloseable {
                     missing.add(i);
                 }
             }
+            if (rotationOffset > 0 && missing.size() > 1) {
+                Collections.rotate(missing, -(rotationOffset % missing.size()));
+            }
             List<PeerNodeInfo> snapshot = swarm;
             missing.sort(Comparator.<Integer>comparingLong(i -> {
                 long count = snapshot.stream()
                         .filter(p -> !p.peerId().equals(self.peerId()) && p.availableChunks().contains(i))
                         .count();
                 return count == 0 ? Long.MAX_VALUE : count;
-            }).thenComparingInt(i -> i));
-            queue.addAll(missing);
+            }));
+            synchronized (selection) {
+                queue.addAll(missing);
+            }
         }
 
         synchronized void refresh() {
@@ -299,36 +315,60 @@ public final class ParallelDownloadManager implements AutoCloseable {
                 throw new SocketTimeoutException("Download deadline exceeded");
         }
 
-        PeerNodeInfo choose(int index) {
+        record Choice(int index, PeerNodeInfo peer) {}
+
+        Choice pollBest() {
             synchronized (selection) {
+                if (queue.isEmpty()) return null;
                 long now = System.nanoTime();
-                PeerNodeInfo peer = swarm.stream()
-                        .filter(p -> !p.peerId().equals(self.peerId()) && p.tcpPort() > 0 && p.tcpPort() <= 65535)
-                        .filter(p -> p.availableChunks().contains(index))
-                        .filter(p -> cooldowns.getOrDefault(p.peerId(), Long.MIN_VALUE) <= now)
-                        .min(Comparator.comparingInt((PeerNodeInfo p) -> loads.getOrDefault(p.peerId(), 0))
-                                .thenComparingInt(p -> assignedCounts.getOrDefault(p.peerId(), 0))
-                                .thenComparing(PeerNodeInfo::peerId))
-                        .orElse(null);
-                if (peer != null) {
-                    loads.merge(peer.peerId(), 1, Integer::sum);
-                    assignedCounts.merge(peer.peerId(), 1, Integer::sum);
+                Choice best = null;
+                int bestLoad = Integer.MAX_VALUE;
+                int bestAvail = Integer.MAX_VALUE;
+                int bestAssigned = Integer.MAX_VALUE;
+
+                for (Integer idx : queue) {
+                    PeerNodeInfo candidate = swarm.stream()
+                            .filter(p -> !p.peerId().equals(self.peerId()) && p.tcpPort() > 0 && p.tcpPort() <= 65535)
+                            .filter(p -> p.availableChunks().contains(idx))
+                            .filter(p -> cooldowns.getOrDefault(p.peerId(), Long.MIN_VALUE) <= now)
+                            .min(Comparator.comparingInt((PeerNodeInfo p) -> loads.getOrDefault(p.peerId(), 0))
+                                    .thenComparingInt(p -> p.availableChunks().size())
+                                    .thenComparingInt(p -> assignedCounts.getOrDefault(p.peerId(), 0))
+                                    .thenComparing(PeerNodeInfo::peerId))
+                            .orElse(null);
+                    if (candidate == null) continue;
+                    int load = loads.getOrDefault(candidate.peerId(), 0);
+                    int avail = candidate.availableChunks().size();
+                    int assigned = assignedCounts.getOrDefault(candidate.peerId(), 0);
+                    if (best == null || load < bestLoad
+                            || (load == bestLoad && avail < bestAvail)
+                            || (load == bestLoad && avail == bestAvail && assigned < bestAssigned)) {
+                        best = new Choice(idx, candidate);
+                        bestLoad = load;
+                        bestAvail = avail;
+                        bestAssigned = assigned;
+                        if (load == 0 && avail < file.metadata().totalChunks()) break;
+                    }
                 }
-                return peer;
+                if (best != null && queue.removeFirstOccurrence(best.index())) {
+                    loads.merge(best.peer().peerId(), 1, Integer::sum);
+                    assignedCounts.merge(best.peer().peerId(), 1, Integer::sum);
+                    return best;
+                }
+                return null;
             }
         }
 
         void work() throws IOException, InterruptedException {
             while (!stopped.get() && completed.get() < chunks.size()) {
                 checkActive();
-                Integer index = queue.pollFirst(100, TimeUnit.MILLISECONDS);
-                if (index == null) continue;
-                PeerNodeInfo peer = choose(index);
-                if (peer == null) {
-                    queue.offerLast(index);
-                    Thread.sleep(50);
+                Choice choice = pollBest();
+                if (choice == null) {
+                    Thread.sleep(25);
                     continue;
                 }
+                int index = choice.index();
+                PeerNodeInfo peer = choice.peer();
                 long started = System.nanoTime();
                 byte[] data;
                 try {
@@ -343,10 +383,10 @@ public final class ParallelDownloadManager implements AutoCloseable {
                     checkActive();
                     synchronized (selection) {
                         cooldowns.put(peer.peerId(), System.nanoTime() + settings.cooldown().toNanos());
+                        queue.offerFirst(index);
                     }
                     update(index, FAILED_RETRYING, peer, null, elapsed(started),
                             "WARN: " + peer.peerId() + " (" + endpoint(peer) + ") failed: " + e.getMessage() + "; switching peer");
-                    queue.offerFirst(index);
                     continue;
                 } finally {
                     synchronized (selection) {

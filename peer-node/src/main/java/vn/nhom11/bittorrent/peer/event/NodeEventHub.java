@@ -52,15 +52,23 @@ public class NodeEventHub {
         Entry entry = entries.get(fileId);
         if (entry == null) return;
         entry.status = status; entry.error = error;
-        if (Set.of("COMPLETED", "CANCELLED", "FAILED", "SEEDING").contains(status)) entry.finished = Instant.now();
+        if (Set.of("COMPLETED", "CANCELLED", "FAILED", "SEEDING", "STOPPED").contains(status)) entry.finished = Instant.now();
         emit("DOWNLOAD", fileId, null, entry.view(), status + " " + entry.metadata.fileName() + (error == null ? "" : ": " + error));
     }
     public synchronized void chunk(String fileId, ChunkDownloadState chunk) {
         Entry entry = entries.get(fileId);
         if (entry == null || chunk.chunkIndex() < 0 || chunk.chunkIndex() >= entry.chunks.length) return;
         entry.chunks[chunk.chunkIndex()] = chunk;
-        emit("CHUNK", fileId, chunk, null, "#" + chunk.chunkIndex() + " " + chunk.status() + " from "
-                + chunk.sourceUsername() + "@" + chunk.sourceEndpoint());
+        String msg = null;
+        if (chunk.status() == ChunkDownloadState.Status.COMPLETED) {
+            msg = "Received chunk #" + chunk.chunkIndex() + " of " + entry.metadata.fileName()
+                    + " <- " + (chunk.sourceUsername() != null ? chunk.sourceUsername() : chunk.sourcePeerId())
+                    + " (" + chunk.sourceEndpoint() + ", " + chunk.downloadDurationMs() + " ms)";
+        } else if (chunk.status() == ChunkDownloadState.Status.FAILED_RETRYING) {
+            msg = "Retry chunk #" + chunk.chunkIndex() + " of " + entry.metadata.fileName()
+                    + " (peer " + chunk.sourcePeerId() + " failed, switching source)";
+        }
+        emit("CHUNK", fileId, chunk, null, msg);
     }
     public synchronized void seeded(ChunkStore.StoredFile file, PeerIdentity identity) {
         Entry entry = new Entry(file.metadata());
@@ -72,6 +80,31 @@ public class NodeEventHub {
         entries.put(file.metadata().fileId(), entry);
         emit("DOWNLOAD", file.metadata().fileId(), null, entry.view(), "Seeding " + file.metadata().fileName());
     }
+    public synchronized DownloadView stoppedSeeding(ChunkStore.StoredFile file) {
+        Entry entry = entries.get(file.metadata().fileId());
+        if (entry == null) {
+            entry = new Entry(file.metadata());
+            for (int i = 0; i < entry.chunks.length; i++) {
+                if (file.hasChunk(i)) {
+                    entry.chunks[i] = new ChunkDownloadState(i, ChunkDownloadState.Status.COMPLETED, null,
+                            null, null, 0,
+                            entry.metadata.chunkHashes().get(i), entry.metadata.chunkHashes().get(i), 0, List.of());
+                }
+            }
+            entries.put(file.metadata().fileId(), entry);
+        }
+        entry.status = "STOPPED";
+        entry.error = null;
+        entry.finished = Instant.now();
+        DownloadView view = entry.view();
+        emit("DOWNLOAD", file.metadata().fileId(), null, view, "Stopped seeding " + file.metadata().fileName());
+        return view;
+    }
+    public synchronized void remove(String fileId, String fileName) {
+        Entry removed = entries.remove(fileId);
+        String label = fileName != null ? fileName : (removed != null ? removed.metadata.fileName() : fileId);
+        emit("DOWNLOAD", fileId, null, null, "Deleted local file data: " + label);
+    }
     public synchronized void log(String type, String message) { emit(type, null, null, null, message); }
     public synchronized Snapshot snapshot(Object node, List<TorrentMetadata> torrents) {
         return new Snapshot(sequence, node, torrents, entries.values().stream().map(Entry::view).toList(), List.copyOf(history));
@@ -81,8 +114,10 @@ public class NodeEventHub {
     }
     private void emit(String type, String fileId, ChunkDownloadState chunk, DownloadView download, String message) {
         NodeEvent event = new NodeEvent(++sequence, Instant.now(), type, fileId, chunk, download, message);
-        history.addLast(new NodeEvent(sequence, event.time(), type, fileId, null, null, message));
-        while (history.size() > 400) history.removeFirst();
+        if (!"SYNC".equals(type) && message != null) {
+            history.addLast(new NodeEvent(sequence, event.time(), type, fileId, null, null, message));
+            while (history.size() > 400) history.removeFirst();
+        }
         var template = messaging.getIfAvailable();
         if (template != null) template.convertAndSend("/topic/node-events", event);
     }

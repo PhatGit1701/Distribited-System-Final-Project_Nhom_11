@@ -3,8 +3,10 @@ package vn.nhom11.bittorrent.peer.controller;
 import vn.nhom11.bittorrent.peer.dto.PeerView;
 import vn.nhom11.bittorrent.peer.dto.NodeInfo;
 import vn.nhom11.bittorrent.peer.dto.DownloadRequest;
+import vn.nhom11.bittorrent.peer.dto.BenchmarkReport;
 import vn.nhom11.bittorrent.peer.event.NodeEventHub;
 import vn.nhom11.bittorrent.peer.service.NodeService;
+import vn.nhom11.bittorrent.peer.service.BenchmarkService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.*;
@@ -19,9 +21,11 @@ import java.util.*;
 @RequestMapping("/api/node")
 public class NodeController {
     private final NodeService node;
+    private final BenchmarkService benchmark;
 
-    public NodeController(NodeService node) {
+    public NodeController(NodeService node, BenchmarkService benchmark) {
         this.node = node;
+        this.benchmark = benchmark;
     }
 
     @GetMapping("/status")
@@ -69,6 +73,26 @@ public class NodeController {
         node.cancel(fileId);
     }
 
+    @GetMapping("/benchmark")
+    public BenchmarkReport latestBenchmark() {
+        return benchmark.latest();
+    }
+
+    @PostMapping("/benchmark")
+    public BenchmarkReport runBenchmark(@RequestBody(required = false) BenchmarkReport.Request request) throws IOException {
+        return benchmark.run(request);
+    }
+
+    @GetMapping("/benchmark/live")
+    public BenchmarkReport.LiveResult latestLiveBenchmark() {
+        return benchmark.latestLive();
+    }
+
+    @PostMapping("/benchmark/live/{fileId}")
+    public BenchmarkReport.LiveResult runLiveBenchmark(@PathVariable String fileId) throws IOException {
+        return benchmark.runLiveSwarm(fileId);
+    }
+
     @GetMapping("/files/{fileId}")
     public ResponseEntity<Resource> file(@PathVariable String fileId) {
         var file = node.file(fileId);
@@ -80,5 +104,21 @@ public class NodeController {
                                 .build().toString())
                 .contentLength(file.metadata().fileSize())
                 .body(new FileSystemResource(file.path()));
+    }
+
+    @PostMapping("/files/{fileId}/stop-seeding")
+    public NodeEventHub.DownloadView stopSeeding(@PathVariable String fileId) throws IOException {
+        return node.stopSeeding(fileId);
+    }
+
+    @PostMapping("/files/{fileId}/resume-seeding")
+    public NodeEventHub.DownloadView resumeSeeding(@PathVariable String fileId) throws IOException {
+        return node.resumeSeeding(fileId);
+    }
+
+    @DeleteMapping("/files/{fileId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteLocalFile(@PathVariable String fileId) throws IOException {
+        node.deleteLocalFile(fileId);
     }
 }

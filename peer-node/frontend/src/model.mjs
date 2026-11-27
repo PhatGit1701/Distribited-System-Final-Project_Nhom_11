@@ -11,6 +11,14 @@ function consoleEvent(event) {
   };
 }
 
+function isVisibleConsoleEvent(event) {
+  if (!event || event.type === 'SYNC' || event.type === 'HEARTBEAT' || event.type === 'POLICY') return false;
+  if (event.type === 'CHUNK') {
+    return Boolean(event.message) || event.chunk?.status === 'COMPLETED' || event.chunk?.status === 'FAILED_RETRYING';
+  }
+  return true;
+}
+
 function applyEvent(state, event) {
   if (!Number.isFinite(event?.sequence) || event.sequence <= state.sequence) return state;
   let downloads = state.downloads;
@@ -21,6 +29,9 @@ function applyEvent(state, event) {
     if (event.download.metadata && !torrents.some(item => item.fileId === fileId)) {
       torrents = [...torrents, event.download.metadata];
     }
+  } else if (event.type === 'DOWNLOAD' && !event.download && fileId && downloads[fileId]) {
+    const { [fileId]: _, ...rest } = downloads;
+    downloads = rest;
   }
   if (event.chunk && downloads[fileId]) {
     const existing = downloads[fileId];
@@ -30,7 +41,8 @@ function applyEvent(state, event) {
     else chunks[position] = event.chunk;
     downloads = { ...downloads, [fileId]: { ...existing, chunks } };
   }
-  return { ...state, sequence: event.sequence, downloads, torrents, events: [...state.events, consoleEvent(event)].slice(-250) };
+  const events = isVisibleConsoleEvent(event) ? [...state.events, consoleEvent(event)].slice(-250) : state.events;
+  return { ...state, sequence: event.sequence, downloads, torrents, events };
 }
 
 /** A connection generation isolates late HTTP responses and socket callbacks. */
@@ -54,7 +66,7 @@ export function reducer(state, action) {
       ...state, sequence: snapshot.sequence, snapshotReady: true,
       node: snapshot.node, torrents: snapshot.torrents || [],
       downloads: Object.fromEntries((snapshot.downloads || []).map(item => [item.fileId, item])),
-      events: (snapshot.events || []).map(consoleEvent).slice(-250), buffer: [],
+      events: (snapshot.events || []).filter(isVisibleConsoleEvent).map(consoleEvent).slice(-250), buffer: [],
     };
     for (const event of [...state.buffer].sort((a, b) => a.sequence - b.sequence)) merged = applyEvent(merged, event);
     return merged;

@@ -125,6 +125,7 @@ public final class ChunkStore implements AutoCloseable {
 
     public StoredFile get(String fileId) { return files.get(fileId); }
     public Collection<StoredFile> all() { return files.values().stream().filter(StoredFile::shareable).toList(); }
+    public Collection<StoredFile> allStored() { return List.copyOf(files.values()); }
 
     public synchronized void evict(String fileId) throws IOException {
         StoredFile existing = files.remove(fileId);
@@ -178,6 +179,12 @@ public final class ChunkStore implements AutoCloseable {
                 forceAndReplace(temporary, marker);
             }
             shareable = true;
+        }
+
+        public synchronized void stopSharing() throws IOException {
+            shareable = false;
+            Files.deleteIfExists(path.resolveSibling("published"));
+            Files.deleteIfExists(path.resolveSibling("published.tmp"));
         }
 
         public TorrentMetadata metadata() { return metadata; }

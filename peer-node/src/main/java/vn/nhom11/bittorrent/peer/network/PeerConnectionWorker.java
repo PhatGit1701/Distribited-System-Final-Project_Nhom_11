@@ -15,11 +15,24 @@ public final class PeerConnectionWorker implements Runnable {
     private final Socket socket;
     private final ChunkStore store;
     private final TitForTatManager policy;
+    private final BandwidthLimiter uploadLimiter;
+    private final PeerTcpServer.UploadListener uploadListener;
 
     public PeerConnectionWorker(Socket socket, ChunkStore store, TitForTatManager policy) {
+        this(socket, store, policy, null, null);
+    }
+
+    public PeerConnectionWorker(Socket socket, ChunkStore store, TitForTatManager policy, BandwidthLimiter uploadLimiter) {
+        this(socket, store, policy, uploadLimiter, null);
+    }
+
+    public PeerConnectionWorker(Socket socket, ChunkStore store, TitForTatManager policy,
+                                BandwidthLimiter uploadLimiter, PeerTcpServer.UploadListener uploadListener) {
         this.socket = socket;
         this.store = store;
         this.policy = policy;
+        this.uploadLimiter = uploadLimiter;
+        this.uploadListener = uploadListener;
     }
 
     @Override
@@ -63,11 +76,23 @@ public final class PeerConnectionWorker implements Runnable {
                         continue;
                     }
                     byte[] bytes = file.readChunk(chunk.chunkIndex());
+                    if (uploadLimiter != null) {
+                        uploadLimiter.acquire(bytes.length);
+                    }
                     WireCodec.writeResponse(out, new WireCodec.Response(OK_DATA, chunk.chunkIndex(), bytes));
                     out.flush();
                     policy.recordUpload(handshake.peerId(), bytes.length);
+                    if (uploadListener != null) {
+                        String remoteName = handshake.username() != null && !handshake.username().isBlank() ? handshake.username() : handshake.peerId();
+                        String remoteAddr = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() + ":" + handshake.listenPort() : "remote";
+                        try {
+                            uploadListener.onChunkUploaded(file.metadata().fileName(), chunk.chunkIndex(), bytes.length, remoteName, remoteAddr);
+                        } catch (RuntimeException ignored) {}
+                    }
                 }
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (IOException | IllegalArgumentException ignored) {
             // Connection closed or malformed request
         }

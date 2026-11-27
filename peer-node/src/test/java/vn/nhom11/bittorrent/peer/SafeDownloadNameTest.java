@@ -18,7 +18,7 @@ class SafeDownloadNameTest {
         try(var store=new ChunkStore(temp)) {
             var file=store.prepare(metadata);file.writeVerified(0,new byte[]{1});
             var service=mock(NodeService.class);when(service.file(metadata.fileId())).thenReturn(file);
-            var response=new NodeController(service).file(metadata.fileId());
+            var response=new NodeController(service, mock(vn.nhom11.bittorrent.peer.service.BenchmarkService.class)).file(metadata.fileId());
             assertEquals("CON_.txt",response.getHeaders().getContentDisposition().getFilename());
             assertEquals(metadata.fileId(),file.metadata().fileId());
             assertEquals("CON?.txt",file.metadata().fileName());

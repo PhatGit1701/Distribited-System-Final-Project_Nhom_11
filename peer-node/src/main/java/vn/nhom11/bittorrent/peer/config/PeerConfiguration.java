@@ -27,8 +27,11 @@ public class PeerConfiguration {
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
-    PeerTcpServer peerTcpServer(PeerProperties properties, ChunkStore store, TitForTatManager policy) {
-        return new PeerTcpServer(properties.tcp().port(), store, policy);
+    PeerTcpServer peerTcpServer(PeerProperties properties, ChunkStore store, TitForTatManager policy, NodeEventHub events) {
+        return new PeerTcpServer(properties.tcp().port(), store, policy, null,
+                (fileName, chunkIndex, bytes, remotePeer, remoteAddr) ->
+                        events.log("UPLOAD", "Sent chunk #" + chunkIndex + " (" + (bytes / 1024) + " KiB) of "
+                                + fileName + " -> " + remotePeer + " (" + remoteAddr + ")"));
     }
 
     @Bean

@@ -91,3 +91,18 @@ test('progress counts verified bytes and accounts for a short final chunk', () =
   assert.ok(Math.abs(stats.percent - 56.30933333333333) < 0.0000001);
   assert.equal(transferStats({ ...metadata, fileSize: 0, totalChunks: 0 }, []).percent, 100);
 });
+
+test('local file deletion removes only the targeted file download state', () => {
+  const metadataB = { ...metadata, fileId: 'file-b', fileName: 'other.bin' };
+  const downloadB = { ...download('SEEDING', [chunk(0, 'COMPLETED')]), fileId: 'file-b', metadata: metadataB };
+  let state = sync(begin(), {
+    sequence: 10,
+    node: { peerId: 'peer-b', authenticated: true },
+    torrents: [metadata, metadataB],
+    downloads: [download('SEEDING', [chunk(0, 'COMPLETED')]), downloadB],
+    events: [],
+  });
+  state = receive(state, { sequence: 11, type: 'DOWNLOAD', fileId: 'file-a', download: null, message: 'Deleted local file data: sample.bin' });
+  assert.equal(state.downloads['file-a'], undefined);
+  assert.equal(state.downloads['file-b'].status, 'SEEDING');
+});

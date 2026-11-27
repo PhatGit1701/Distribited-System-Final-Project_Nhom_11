@@ -44,7 +44,10 @@ public class NodeDashboardService implements AutoCloseable {
             } catch (IOException | RuntimeException e) {
                 events.status(fileId, next.cancelled().get() ? "CANCELLED" : "FAILED", e.getMessage());
             } finally {
-                synchronized (this) { if (job == next) job = null; }
+                synchronized (this) {
+                    if (job == next) job = null;
+                    notifyAll();
+                }
             }
         });
         return view;
@@ -52,6 +55,19 @@ public class NodeDashboardService implements AutoCloseable {
     public synchronized void cancel(String fileId) {
         if (job == null || !job.fileId().equals(fileId)) throw new AppException(ErrorCode.DOWNLOAD_CONFLICT, "This download is not active");
         job.cancelled().set(true); downloader.cancel();
+    }
+    public synchronized boolean isDownloading(String fileId) {
+        return job != null && job.fileId().equals(fileId);
+    }
+    public synchronized void cancelAndAwait(String fileId) {
+        if (job == null || !job.fileId().equals(fileId)) return;
+        job.cancelled().set(true);
+        downloader.cancel();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (job != null && job.fileId().equals(fileId) && System.nanoTime() < deadline) {
+            try { wait(50); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
     }
     public synchronized boolean active() { return job != null; }
     @Override public void close() {

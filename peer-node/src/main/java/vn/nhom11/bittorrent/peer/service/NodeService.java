@@ -56,7 +56,7 @@ public class NodeService {
 
     public List<PeerView> swarm(String fileId) throws IOException {
         var local = store.get(fileId);
-        boolean seeding = local != null && local.complete();
+        boolean seeding = local != null && local.shareable() && local.complete();
         return tracker.swarm(fileId).stream().map(peer -> new PeerView(
                 peer.peerId(), peer.username(), peer.ipAddress(),
                 peer.tcpPort(), peer.availableChunks(), peer.lastHeartbeat(),
@@ -92,9 +92,28 @@ public class NodeService {
         downloads.cancel(fileId);
     }
 
+    public NodeEventHub.DownloadView stopSeeding(String fileId) throws IOException {
+        if (downloads.isDownloading(fileId)) {
+            throw new AppException(ErrorCode.DOWNLOAD_CONFLICT, "Cancel the active download before stopping seeding");
+        }
+        return runtime.stopSeeding(fileId);
+    }
+
+    public NodeEventHub.DownloadView resumeSeeding(String fileId) throws IOException {
+        if (downloads.isDownloading(fileId)) {
+            throw new AppException(ErrorCode.DOWNLOAD_CONFLICT, "Download is currently active");
+        }
+        return runtime.resumeSeeding(fileId);
+    }
+
+    public void deleteLocalFile(String fileId) throws IOException {
+        downloads.cancelAndAwait(fileId);
+        runtime.deleteLocalFile(fileId);
+    }
+
     public ChunkStore.StoredFile file(String fileId) {
         var file = store.get(fileId);
-        if (file == null || !file.shareable() || !file.complete())
+        if (file == null || !file.complete())
             throw new AppException(ErrorCode.FILE_NOT_AVAILABLE);
         return file;
     }

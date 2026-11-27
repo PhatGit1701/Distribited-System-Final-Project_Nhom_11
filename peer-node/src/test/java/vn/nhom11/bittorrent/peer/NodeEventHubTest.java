@@ -25,7 +25,7 @@ class NodeEventHubTest {
         assertTrue(after.sequence()>before.sequence());
         assertTrue(after.downloads().getFirst().chunks().stream().allMatch(c->c.status()==ChunkDownloadState.Status.PENDING));
         assertTrue(before.downloads().getFirst().chunks().stream().allMatch(c->c.status()==ChunkDownloadState.Status.COMPLETED),"snapshot must remain immutable");
-        for(int i=0;i<450;i++)hub.log("LOG","entry "+i);
+        for(int i=0;i<450;i++)hub.log("DOWNLOAD","entry "+i);
         assertEquals(400,hub.snapshot(Map.of(),List.of()).events().size());
     }
 }

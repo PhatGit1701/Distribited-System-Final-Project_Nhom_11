@@ -127,6 +127,9 @@ export function useNode() {
     dismissNotice: () => setNotice(null),
     startDownload: fileId => mutate(fileId, '/downloads', 'POST', { fileId }),
     cancelDownload: fileId => mutate(fileId, `/downloads/${encodeURIComponent(fileId)}`, 'DELETE'),
+    stopSeeding: (fileId, fileName) => mutate(fileId, `/files/${encodeURIComponent(fileId)}/stop-seeding`, 'POST', undefined, `Stopped seeding ${fileName || 'file'}. File remains on local disk.`),
+    resumeSeeding: (fileId, fileName) => mutate(fileId, `/files/${encodeURIComponent(fileId)}/resume-seeding`, 'POST', undefined, `Resumed seeding ${fileName || 'file'} to the swarm.`),
+    deleteLocalFile: (fileId, fileName) => mutate(fileId, `/files/${encodeURIComponent(fileId)}`, 'DELETE', undefined, `Deleted local copy of ${fileName || 'file'} from this peer.`),
     handleError,
   };
 }
