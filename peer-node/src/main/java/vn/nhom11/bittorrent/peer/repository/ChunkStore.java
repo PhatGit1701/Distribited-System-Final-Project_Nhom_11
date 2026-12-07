@@ -111,16 +111,10 @@ public final class ChunkStore implements AutoCloseable {
 
     public synchronized void discardUnpublished(StoredFile entry) throws IOException {
         if (entry.shareable() || !files.remove(entry.metadata().fileId(), entry)) return;
-        if (!entry.path().normalize().startsWith(root)) throw new IOException("Storage path escaped root");
+        Path directory = entry.path().getParent().normalize();
+        if (!directory.startsWith(root) || directory.equals(root)) throw new IOException("Storage path escaped root");
         entry.channel.close();
-        Files.deleteIfExists(entry.path());
-        Files.deleteIfExists(entry.path().resolveSibling("metadata.torrent.json"));
-        Files.deleteIfExists(entry.path().resolveSibling("bitfield.bin"));
-        Files.deleteIfExists(entry.path().resolveSibling("bitfield.bin.tmp"));
-        Files.deleteIfExists(entry.path().resolveSibling("metadata.torrent.json.tmp"));
-        Files.deleteIfExists(entry.path().resolveSibling("published"));
-        Files.deleteIfExists(entry.path().resolveSibling("published.tmp"));
-        Files.deleteIfExists(entry.path().getParent());
+        deleteDirectoryTree(directory);
     }
 
     public StoredFile get(String fileId) { return files.get(fileId); }
@@ -130,18 +124,42 @@ public final class ChunkStore implements AutoCloseable {
     public synchronized void evict(String fileId) throws IOException {
         StoredFile existing = files.remove(fileId);
         if (existing != null) {
+            existing.shareable = false;
             existing.channel.close();
         }
         Path directory = root.resolve(fileId).normalize();
-        if (!directory.startsWith(root) || !Files.exists(directory)) return;
-        Files.deleteIfExists(directory.resolve("content.bin"));
-        Files.deleteIfExists(directory.resolve("metadata.torrent.json"));
-        Files.deleteIfExists(directory.resolve("metadata.torrent.json.tmp"));
-        Files.deleteIfExists(directory.resolve("bitfield.bin"));
-        Files.deleteIfExists(directory.resolve("bitfield.bin.tmp"));
-        Files.deleteIfExists(directory.resolve("published"));
-        Files.deleteIfExists(directory.resolve("published.tmp"));
-        Files.deleteIfExists(directory);
+        if (!directory.startsWith(root) || directory.equals(root) || !Files.exists(directory)) return;
+        deleteDirectoryTree(directory);
+    }
+
+    private static void deleteDirectoryTree(Path directory) throws IOException {
+        if (!Files.exists(directory)) return;
+        List<Path> paths;
+        try (var walk = Files.walk(directory)) {
+            paths = walk.sorted(Comparator.reverseOrder()).toList();
+        }
+        for (Path target : paths) {
+            deleteWithRetry(target);
+        }
+    }
+
+    private static void deleteWithRetry(Path target) throws IOException {
+        IOException lastError = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                Files.deleteIfExists(target);
+                return;
+            } catch (FileSystemException error) {
+                lastError = error;
+                try {
+                    Thread.sleep(40L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw error;
+                }
+            }
+        }
+        if (lastError != null) throw lastError;
     }
 
     @Override

@@ -75,18 +75,37 @@ class LocalFileLifecycleTest {
             assertEquals("SEEDING", resumedView.status());
             assertTrue(store.get(metaA.fileId()).shareable());
 
-            // Level 3: Delete local data of ONLY File A -> frees disk for File A, keeps File B intact
+            // Level 3: Delete local data of ONLY File A (even if backup/extra files exist in directory)
             Path folderA = store.get(metaA.fileId()).path().getParent();
             Path folderB = store.get(metaB.fileId()).path().getParent();
+            Files.write(folderA.resolve("bitfield.before-recovery.bak"), new byte[]{1, 2, 3});
             service.deleteLocalFile(metaA.fileId());
 
             assertNull(store.get(metaA.fileId()), "File A must be evicted from ChunkStore");
-            assertFalse(Files.exists(folderA), "File A directory must be deleted from disk");
+            assertFalse(Files.exists(folderA), "File A directory must be deleted from disk even with .bak files");
             assertNull(hub.view(metaA.fileId()), "File A local transfer state must be cleared");
 
             assertNotNull(store.get(metaB.fileId()), "File B must still exist in ChunkStore");
             assertTrue(Files.exists(folderB.resolve("content.bin")), "File B content on disk must remain intact");
             assertEquals("SEEDING", hub.view(metaB.fileId()).status());
+
+            // Downloading when 0 online remote peers hold chunks (availability = 0) must fail immediately without stalling
+            when(tracker.metadata(metaA.fileId())).thenReturn(metaA);
+            when(tracker.swarm(metaA.fileId())).thenReturn(java.util.List.of());
+            var zeroAvailError = assertThrows(vn.nhom11.bittorrent.shared.exception.AppException.class,
+                    () -> service.download(metaA.fileId()));
+            assertEquals(vn.nhom11.bittorrent.shared.exception.ErrorCode.CONFLICT, zeroAvailError.getErrorCode());
+            assertFalse(dashboard.active(), "Zero-availability download must not start a stuck background job");
+
+            // Re-downloading File B when THIS peer is the ONLY seeder must also fail before evicting local copy
+            when(tracker.metadata(metaB.fileId())).thenReturn(metaB);
+            when(tracker.swarm(metaB.fileId())).thenReturn(java.util.List.of(
+                    new vn.nhom11.bittorrent.shared.PeerNodeInfo("peer-1", "peer-1", "127.0.0.1", 6881,
+                            java.util.Set.of(0), java.time.Instant.now())));
+            assertThrows(vn.nhom11.bittorrent.shared.exception.AppException.class,
+                    () -> service.download(metaB.fileId()));
+            assertNotNull(store.get(metaB.fileId()), "Must not delete own complete copy when no other peer has the file");
+            assertTrue(store.get(metaB.fileId()).complete());
         }
     }
 }

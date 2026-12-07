@@ -7,28 +7,28 @@ import { useAvailability } from './useAvailability.js';
 
 function Icon({ name, size = 20, ...props }) {
   const paths = {
-    grid: <><rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/></>,
-    network: <><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10.5 7.5 6.5 15.5M13.5 7.5l4 8M8 18h8"/></>,
-    transfer: <><path d="M7 3v17m-4-4 4 4 4-4M17 21V4m-4 4 4-4 4 4"/></>,
-    activity: <path d="M2 12h5l3-8 4 16 3-8h5"/>,
-    arrow: <path d="m9 5 7 7-7 7"/>,
-    download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></>,
-    upload: <><path d="M12 16V4M7 9l5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></>,
-    file: <><path d="M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8zM14 2v6h6M8 13h8M8 17h5"/></>,
-    refresh: <><path d="M20 7v5h-5M4 17v-5h5M6.1 6a8 8 0 0 1 13.3 4M4.6 14A8 8 0 0 0 18 18"/></>,
-    check: <path d="m5 12 4 4L19 6"/>,
-    shield: <><path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6z"/><path d="m8 12 3 3 5-6"/></>,
-    terminal: <><path d="m4 6 5 5-5 5M12 18h8"/></>,
-    close: <path d="m6 6 12 12M6 18 18 6"/>,
-    copy: <><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></>,
-    user: <><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/></>,
-    plus: <path d="M12 5v14M5 12h14"/>,
-    pause: <><path d="M9 5v14M15 5v14"/></>,
-    play: <polygon points="7 5 19 12 7 19 7 5"/>,
-    trash: <><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></>,
-    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></>,
-    search: <><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>,
-    info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></>,
+    grid: <><rect x="3" y="3" width="7" height="7" rx="1.7" /><rect x="14" y="3" width="7" height="7" rx="1.7" /><rect x="3" y="14" width="7" height="7" rx="1.7" /><rect x="14" y="14" width="7" height="7" rx="1.7" /></>,
+    network: <><circle cx="12" cy="5" r="3" /><circle cx="5" cy="18" r="3" /><circle cx="19" cy="18" r="3" /><path d="M10.5 7.5 6.5 15.5M13.5 7.5l4 8M8 18h8" /></>,
+    transfer: <><path d="M7 3v17m-4-4 4 4 4-4M17 21V4m-4 4 4-4 4 4" /></>,
+    activity: <path d="M2 12h5l3-8 4 16 3-8h5" />,
+    arrow: <path d="m9 5 7 7-7 7" />,
+    download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></>,
+    upload: <><path d="M12 16V4M7 9l5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></>,
+    file: <><path d="M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8zM14 2v6h6M8 13h8M8 17h5" /></>,
+    refresh: <><path d="M20 7v5h-5M4 17v-5h5M6.1 6a8 8 0 0 1 13.3 4M4.6 14A8 8 0 0 0 18 18" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    shield: <><path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6z" /><path d="m8 12 3 3 5-6" /></>,
+    terminal: <><path d="m4 6 5 5-5 5M12 18h8" /></>,
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    copy: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></>,
+    user: <><circle cx="12" cy="8" r="4" /><path d="M4 22v-3a8 8 0 0 1 16 0v3" /></>,
+    plus: <path d="M12 5v14M5 12h14" />,
+    pause: <><path d="M9 5v14M15 5v14" /></>,
+    play: <polygon points="7 5 19 12 7 19 7 5" />,
+    trash: <><path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></>,
+    search: <><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></>,
+    info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7v1" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{paths[name] || paths.grid}</svg>;
 }
@@ -124,11 +124,22 @@ function Inspector({ metadata, chunk, index, download, availability, onClose }) 
   </section>;
 }
 
-function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, busy, startDownload, cancelDownload, onStopSeeding, onResumeSeeding, onDeleteLocal, connection, availability }) {
+function ChunkMatrix({ metadata, download, peers, node, selectedChunk, setSelectedChunk, busy, startDownload, cancelDownload, onStopSeeding, onResumeSeeding, onDeleteLocal, connection, availability }) {
   const [page, setPage] = useState(0);
   const [mode, setMode] = useState('progress');
   const unavailable = metadata && availability?.status === 'ready' && availability.data?.fileId === metadata.fileId
     ? availability.data.availability.filter((count, index) => index < metadata.totalChunks && count === 0).length : 0;
+  const canRedownloadFromPeers = useMemo(() => {
+    if (!metadata) return false;
+    if (metadata.totalChunks === 0) return true;
+    const remoteChunks = new Set();
+    for (const peer of peers || []) {
+      if (peer.peerId !== node?.peerId) {
+        for (const idx of peer.availableChunks || []) remoteChunks.add(idx);
+      }
+    }
+    return remoteChunks.size >= metadata.totalChunks;
+  }, [metadata, peers, node?.peerId]);
   useEffect(() => { setPage(0); }, [metadata?.fileId]);
   const chunks = download?.chunks || [];
   const chunkMap = useMemo(() => new Map(chunks.map(chunk => [chunk.chunkIndex, chunk])), [chunks]);
@@ -194,7 +205,13 @@ function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, busy
                 <Icon name="play" size={14} />Resume seeding
               </button>
             )}
-            <button type="button" className="button small-button" disabled={!!busy} onClick={() => startDownload(metadata.fileId)}>
+            <button
+              type="button"
+              className="button small-button"
+              disabled={!!busy || !canRedownloadFromPeers}
+              title={!canRedownloadFromPeers ? 'No other online peers hold all chunks to re-download from' : 'Re-download all chunks from other peers in the swarm'}
+              onClick={() => startDownload(metadata.fileId)}
+            >
               <Icon name="refresh" size={14} />Re-download
             </button>
           </>}
@@ -203,8 +220,14 @@ function ChunkMatrix({ metadata, download, selectedChunk, setSelectedChunk, busy
               <Icon name="pause" size={15} />Cancel transfer
             </button>
           ) : !completed && (
-            <button type="button" className="button small-button primary" disabled={!!busy} onClick={() => startDownload(metadata.fileId)}>
-              <Icon name="download" size={16} />{busy === metadata.fileId ? 'Starting…' : ['FAILED', 'CANCELLED'].includes(download?.status) ? 'Retry download' : 'Download file'}
+            <button
+              type="button"
+              className="button small-button primary"
+              disabled={!!busy || unavailable > 0}
+              title={unavailable > 0 ? 'Cannot download: one or more chunks have 0 online sources' : undefined}
+              onClick={() => startDownload(metadata.fileId)}
+            >
+              <Icon name="download" size={16} />{busy === metadata.fileId ? 'Starting…' : unavailable > 0 ? 'No seeders online' : ['FAILED', 'CANCELLED'].includes(download?.status) ? 'Retry download' : 'Download file'}
             </button>
           )}
           {hasLocalEntry && (
@@ -547,21 +570,21 @@ export function App() {
   return <div className="app-shell">
     <aside className="sidebar"><a href="#overview" className="brand" aria-label="Swarm home"><span className="brand-mark"><i /><i /><i /><i /></span><span>swarm<span className="brand-period">.</span></span></a><div className="sidebar-section-label">WORKSPACE</div><nav aria-label="Main navigation">{[['Overview', 'grid', 'overview'], ['File directory', 'file', 'directory'], ['Transfers', 'transfer', 'transfers'], ['Network', 'network', 'network'], ['Benchmark', 'activity', 'benchmark'], ['Activity', 'terminal', 'activity']].map(([label, icon, anchor]) => <button type="button" key={label} aria-label={label} className={navigation === label ? 'nav-active' : ''} onClick={() => navigate(label, anchor)}><Icon name={icon} size={19} /><span>{label}</span>{label === 'Transfers' && active > 0 && <b>{active}</b>}</button>)}</nav><div className="sidebar-bottom"><div className="local-badge"><span><Icon name="shield" size={19} /></span><div><strong>Local. Distributed.</strong><p>Your files. Your network.</p></div></div><div className="build-label"><i className="dot teal-dot" />PEER-TO-PEER CONSOLE <span>v1.0</span></div></div></aside>
     <div className="main-shell"><header className="topbar"><div className="breadcrumb">Workspace<Icon name="arrow" size={13} /><strong>{navigation}</strong></div><div className="topbar-right"><span className={`connection-pill ${connection === 'live' ? 'connected' : ''}`}><i />{({ live: 'Live connection', connecting: 'Connecting', syncing: 'Syncing snapshot', reconnecting: 'Reconnecting', offline: 'Not connected' })[connection]}</span><span className="topbar-divider" /><div className="account"><span className="account-avatar">{nodeLabel.slice(0, 1).toUpperCase()}</span><div><strong>{nodeLabel}</strong><span>Peer node · {state.node?.webPort || location.port || '80'}</span></div></div></div></header>
-    <main id="overview"><div className="page-heading"><div><div className="eyebrow"><span className="mini-line" />DISTRIBUTED BY DESIGN</div><h1>Your swarm, <span>in sync.</span></h1><p>A clear view of your files, peers, and every chunk in between.</p></div><div className="heading-actions"><button type="button" className="button" onClick={refreshAll} disabled={!state.snapshotReady}><Icon name="refresh" size={16} />Refresh</button><button type="button" className="button primary" onClick={() => setModal('publish')}><Icon name="plus" size={18} />Publish file</button></div></div>
-    {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind === 'error' ? 'info' : 'check'} size={18} /><span>{notice.text}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={node.dismissNotice}><Icon name="close" size={16} /></button></div>}
-    <div className="node-strip"><span className="node-chip"><Icon name="network" size={16} /><strong>{nodeLabel}</strong><code title={state.node?.peerId}>{short(state.node?.peerId)}</code></span><span><i className={`dot ${healthy ? 'teal-dot' : 'amber-dot'}`} /><span title={`${state.node?.trackerUrl || 'Tracker'}\nLast successful heartbeat: ${date(heartbeat?.lastSuccess)}${heartbeat?.error ? `\n${heartbeat.error}` : ''}`}>{healthy ? 'Tracker heartbeat healthy' : 'Awaiting tracker heartbeat'}</span></span><span className="node-port"><span>TCP</span><code>{state.node?.tcpPort || '—'}</code><span className="node-strip-divider"/><span>WEB</span><code>{state.node?.webPort || location.port || '—'}</code></span></div>
-    <section className="stats-grid" aria-label="Node statistics">{[
-      ['Available files', state.torrents.length, 'In the tracker directory', 'file', 'violet'],
-      ['Connected peers', peers.length, metadata ? 'In the selected swarm' : 'Select a file to discover', 'network', 'teal'],
-      ['Verified chunks', verified, 'SHA-256 integrity checked', 'shield', 'blue'],
-      ['Active transfers', active, active ? 'Chunks are on the move' : 'Ready when you are', 'transfer', 'amber'],
-    ].map(([label, value, caption, icon, color]) => <article className="stat-card" key={label}><div><span>{label}</span><span className={`stat-icon ${color}`}><Icon name={icon} size={19} /></span></div><strong>{initializing ? '—' : value.toLocaleString()}</strong><p><i className={`dot ${color === 'teal' || color === 'blue' ? 'teal-dot' : ''}`} />{caption}</p></article>)}</section>
-    <div className="workspace-grid"><Directory torrents={state.torrents} downloads={state.downloads} selectedId={selectedId} setSelectedId={setSelectedId} onPublish={() => setModal('publish')} refresh={refreshAll} initializing={initializing} /><ChunkMatrix metadata={metadata} download={download} selectedChunk={selectedChunk} setSelectedChunk={setSelectedChunk} busy={busy} startDownload={node.startDownload} cancelDownload={node.cancelDownload} onStopSeeding={handleStopSeeding} onResumeSeeding={handleResumeSeeding} onDeleteLocal={handleDeleteLocal} connection={connection} availability={availability} /></div>
-    <PeerTable peers={peers} metadata={metadata} node={state.node} loading={peerLoading} onRefresh={() => setPeerRevision(value => value + 1)} />
-    <BenchmarkPanel metadata={metadata} peers={peers} node={state.node} onError={node.handleError} />
-    <Console events={state.events} connection={connection} sequence={state.sequence} />
-    <footer className="page-footer"><span><span className="footer-brand">swarm.</span> Small pieces. Stronger together.</span><span><Icon name="shield" size={13} />SHA-256 verified transfers<span className="footer-dot">·</span>Running on your machine</span></footer>
-    </main></div>
+      <main id="overview"><div className="page-heading"><div><div className="eyebrow"><span className="mini-line" />DISTRIBUTED BY DESIGN</div><h1>Your swarm, <span>in sync.</span></h1><p>A clear view of your files, peers, and every chunk in between.</p></div><div className="heading-actions"><button type="button" className="button" onClick={refreshAll} disabled={!state.snapshotReady}><Icon name="refresh" size={16} />Refresh</button><button type="button" className="button primary" onClick={() => setModal('publish')}><Icon name="plus" size={18} />Publish file</button></div></div>
+        {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind === 'error' ? 'info' : 'check'} size={18} /><span>{notice.text}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={node.dismissNotice}><Icon name="close" size={16} /></button></div>}
+        <div className="node-strip"><span className="node-chip"><Icon name="network" size={16} /><strong>{nodeLabel}</strong><code title={state.node?.peerId}>{short(state.node?.peerId)}</code></span><span><i className={`dot ${healthy ? 'teal-dot' : 'amber-dot'}`} /><span title={`${state.node?.trackerUrl || 'Tracker'}\nLast successful heartbeat: ${date(heartbeat?.lastSuccess)}${heartbeat?.error ? `\n${heartbeat.error}` : ''}`}>{healthy ? 'Tracker heartbeat healthy' : 'Awaiting tracker heartbeat'}</span></span><span className="node-port"><span>TCP</span><code>{state.node?.tcpPort || '—'}</code><span className="node-strip-divider" /><span>WEB</span><code>{state.node?.webPort || location.port || '—'}</code></span></div>
+        <section className="stats-grid" aria-label="Node statistics">{[
+          ['Available files', state.torrents.length, 'In the tracker directory', 'file', 'violet'],
+          ['Connected peers', peers.length, metadata ? 'In the selected swarm' : 'Select a file to discover', 'network', 'teal'],
+          ['Verified chunks', verified, 'SHA-256 integrity checked', 'shield', 'blue'],
+          ['Active transfers', active, active ? 'Chunks are on the move' : 'Ready when you are', 'transfer', 'amber'],
+        ].map(([label, value, caption, icon, color]) => <article className="stat-card" key={label}><div><span>{label}</span><span className={`stat-icon ${color}`}><Icon name={icon} size={19} /></span></div><strong>{initializing ? '—' : value.toLocaleString()}</strong><p><i className={`dot ${color === 'teal' || color === 'blue' ? 'teal-dot' : ''}`} />{caption}</p></article>)}</section>
+        <div className="workspace-grid"><Directory torrents={state.torrents} downloads={state.downloads} selectedId={selectedId} setSelectedId={setSelectedId} onPublish={() => setModal('publish')} refresh={refreshAll} initializing={initializing} /><ChunkMatrix metadata={metadata} download={download} peers={peers} node={state.node} selectedChunk={selectedChunk} setSelectedChunk={setSelectedChunk} busy={busy} startDownload={node.startDownload} cancelDownload={node.cancelDownload} onStopSeeding={handleStopSeeding} onResumeSeeding={handleResumeSeeding} onDeleteLocal={handleDeleteLocal} connection={connection} availability={availability} /></div>
+        <PeerTable peers={peers} metadata={metadata} node={state.node} loading={peerLoading} onRefresh={() => setPeerRevision(value => value + 1)} />
+        <BenchmarkPanel metadata={metadata} peers={peers} node={state.node} onError={node.handleError} />
+        <Console events={state.events} connection={connection} sequence={state.sequence} />
+        <footer className="page-footer"><span><span className="footer-brand">swarm.</span> Small pieces. Stronger together.</span><span><Icon name="shield" size={13} />SHA-256 verified transfers<span className="footer-dot">·</span>Running on your machine</span></footer>
+      </main></div>
     {modal === 'publish' && <PublishModal onClose={() => setModal(null)} publish={node.publish} busy={busy} onPublished={setSelectedId} error={notice?.kind === 'error' ? notice.text : null} />}
   </div>;
 }

@@ -121,6 +121,8 @@ public final class ParallelDownloadManager implements AutoCloseable {
                 });
             }
             long refreshAt = System.nanoTime() + settings.swarmRefresh().toNanos();
+            long noSourceSince = session.hasRemoteSourceForRemaining() ? -1L : System.nanoTime();
+            long maxNoSourceNanos = TimeUnit.SECONDS.toNanos(8);
             while (session.completed.get() < session.file.metadata().totalChunks()) {
                 session.checkActive();
                 Future<Void> finished = session.completion.poll(50, TimeUnit.MILLISECONDS);
@@ -128,6 +130,14 @@ public final class ParallelDownloadManager implements AutoCloseable {
                 if (System.nanoTime() >= refreshAt) {
                     session.refresh();
                     refreshAt = System.nanoTime() + settings.swarmRefresh().toNanos();
+                    if (session.hasRemoteSourceForRemaining()) {
+                        noSourceSince = -1L;
+                    } else {
+                        if (noSourceSince < 0L) noSourceSince = System.nanoTime();
+                        else if (System.nanoTime() - noSourceSince >= maxNoSourceNanos) {
+                            throw new IOException("No online peers hold the remaining chunks (availability = 0)");
+                        }
+                    }
                 }
             }
             return session.file.path();
@@ -305,6 +315,21 @@ public final class ParallelDownloadManager implements AutoCloseable {
                 swarm = List.copyOf(tracker.swarm(file.metadata().fileId()));
             } catch (IOException e) {
                 System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "Swarm refresh failed: " + e.getMessage());
+            }
+        }
+
+        boolean hasRemoteSourceForRemaining() {
+            List<PeerNodeInfo> snapshot = swarm;
+            synchronized (selection) {
+                if (queue.isEmpty()) return true;
+                for (Integer idx : queue) {
+                    boolean available = snapshot.stream()
+                            .anyMatch(p -> !p.peerId().equals(self.peerId())
+                                    && p.tcpPort() > 0 && p.tcpPort() <= 65535
+                                    && p.availableChunks().contains(idx));
+                    if (!available) return false;
+                }
+                return true;
             }
         }
 

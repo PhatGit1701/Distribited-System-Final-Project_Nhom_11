@@ -27,8 +27,26 @@ public class NodeDashboardService implements AutoCloseable {
     public synchronized NodeEventHub.DownloadView start(String fileId) throws IOException {
         if (job != null) throw new AppException(ErrorCode.DOWNLOAD_CONFLICT, "Another download is active");
         TorrentMetadata metadata = tracker.metadata(fileId);
+        String selfPeerId = runtime.identity().peerId();
+        var remotePeers = tracker.swarm(fileId).stream()
+                .filter(p -> !p.peerId().equals(selfPeerId) && p.tcpPort() > 0 && p.tcpPort() <= 65535)
+                .toList();
         var existing = store.get(fileId);
-        if (existing != null && existing.complete()) {
+        boolean redownload = existing != null && existing.complete();
+        int unavailableChunks = 0;
+        for (int i = 0; i < metadata.totalChunks(); i++) {
+            if (!redownload && existing != null && existing.hasChunk(i)) continue;
+            int chunkIndex = i;
+            boolean hasOnlineSource = remotePeers.stream().anyMatch(p -> p.availableChunks().contains(chunkIndex));
+            if (!hasOnlineSource) unavailableChunks++;
+        }
+        if (unavailableChunks > 0) {
+            String reason = remotePeers.isEmpty()
+                    ? "Cannot download \"" + metadata.fileName() + "\": no online peers are sharing this file (availability = 0)."
+                    : "Cannot download \"" + metadata.fileName() + "\": " + unavailableChunks + " chunk(s) have 0 online sources.";
+            throw new AppException(ErrorCode.CONFLICT, reason);
+        }
+        if (redownload) {
             // Re-downloading an already completed file on the dashboard starts a fresh network transfer
             store.evict(fileId);
         }
