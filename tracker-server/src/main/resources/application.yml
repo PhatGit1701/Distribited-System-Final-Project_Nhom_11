@@ -1,0 +1,6 @@
+server:
+  port: ${TRACKER_PORT:8080}
+tracker:
+  swarm:
+    ttl-seconds: ${TRACKER_SWARM_TTL_SECONDS:20}
+    prune-ms: ${TRACKER_SWARM_PRUNE_MS:5000}

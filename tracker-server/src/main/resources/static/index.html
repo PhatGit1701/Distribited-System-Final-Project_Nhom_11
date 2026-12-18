@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BitTorrent-Lite — Central Tracker &amp; Directory Console</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121933;
+      --surface-2: #182242;
+      --border: #26345f;
+      --text: #e6ecf8;
+      --muted: #93a4c8;
+      --accent: #60a5fa;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --violet: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1380px; margin: 0 auto; padding: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+    }
+    .brand h1 { margin: 0; font-size: 1.35rem; letter-spacing: -0.01em; }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.88rem; }
+    .header-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    }
+    .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .pill.offline .dot { background: var(--red); }
+    button, .btn {
+      font-family: var(--sans); font-size: 0.82rem; font-weight: 600;
+      padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover, .btn:hover { border-color: var(--accent); color: #fff; }
+    .btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .btn.primary:hover { background: #1d4ed8; }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .kpi .label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .kpi .val { font-size: 1.45rem; font-weight: 700; margin-top: 4px; font-family: var(--mono); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .val.amber { color: var(--amber); }
+    .kpi .val.red { color: var(--red); }
+    .kpi .val.accent { color: var(--accent); }
+    .grid {
+      display: grid; grid-template-columns: 340px 1fr; gap: 16px; margin-bottom: 18px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .panel-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .panel-head h2 { margin: 0; font-size: 1rem; }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .mono { font-family: var(--mono); }
+    input[type="search"] {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 0.85rem;
+    }
+    .dir-list { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; }
+    .dir-item {
+      text-align: left; width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .dir-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .dir-item-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .dir-name { font-weight: 600; word-break: break-all; }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem;
+      font-weight: 700; font-family: var(--mono);
+    }
+    .badge.seeder { background: rgba(52, 211, 153, 0.16); color: var(--green); }
+    .badge.leecher { background: rgba(96, 165, 250, 0.16); color: var(--accent); }
+    .badge.warn { background: rgba(248, 113, 113, 0.18); color: var(--red); }
+    .badge.neutral { background: rgba(147, 164, 200, 0.14); color: var(--muted); }
+    .meta-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    }
+    .meta-grid dt { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
+    .meta-grid dd { margin: 2px 0 0; font-family: var(--mono); font-size: 0.84rem; word-break: break-all; }
+    .heatmap {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 5px;
+    }
+    .cell {
+      border-radius: 6px; padding: 5px 4px; text-align: center; font-family: var(--mono);
+      font-size: 0.72rem; border: 1px solid transparent;
+    }
+    .cell small { display: block; font-size: 0.63rem; opacity: 0.8; }
+    .cell.c0 { background: rgba(248, 113, 113, 0.2); border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
+    .cell.c1 { background: rgba(251, 191, 36, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a; }
+    .cell.c2 { background: rgba(52, 211, 153, 0.18); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .ttl-box { display: flex; align-items: center; gap: 8px; min-width: 145px; }
+    .ttl-track { flex: 1; height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .ttl-fill { height: 100%; border-radius: 999px; transition: width 0.35s linear; }
+    .ttl-ok { background: var(--green); }
+    .ttl-warn { background: var(--amber); }
+    .ttl-crit { background: var(--red); }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .filters button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .log-box {
+      background: #070b16; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; max-height: 280px; overflow-y: auto; font-family: var(--mono); font-size: 0.8rem;
+    }
+    .log-line { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px dashed rgba(38, 52, 95, 0.45); align-items: baseline; }
+    .log-line:last-child { border-bottom: none; }
+    .log-time { color: var(--muted); flex-shrink: 0; }
+    .ev-tag { padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; flex-shrink: 0; min-width: 98px; text-align: center; }
+    .ev-REGISTER { background: rgba(167, 139, 250, 0.2); color: var(--violet); }
+    .ev-PEER_JOIN { background: rgba(96, 165, 250, 0.2); color: var(--accent); }
+    .ev-CHUNK_UPDATE { background: rgba(147, 164, 200, 0.18); color: #cbd5e1; }
+    .ev-COMPLETED { background: rgba(52, 211, 153, 0.2); color: var(--green); }
+    .ev-PEER_STOPPED { background: rgba(251, 191, 36, 0.2); color: var(--amber); }
+    .ev-PEER_PRUNED { background: rgba(248, 113, 113, 0.24); color: var(--red); }
+    .ev-CONFLICT { background: rgba(248, 113, 113, 0.3); color: #fecaca; }
+    details.hashes { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+    details.hashes summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; }
+    .hash-list { max-height: 180px; overflow-y: auto; margin: 8px 0 0; padding-left: 20px; font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
+    .empty { padding: 24px 12px; text-align: center; color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>Central Tracker &amp; Directory Server</h1>
+        <p>Track A — BitTorrent-Lite · Student 1 Control Plane (Metadata, Swarm Directory &amp; Soft-State Heartbeats)</p>
+      </div>
+      <div class="header-meta">
+        <span id="connPill" class="pill"><span class="dot"></span><span id="connText">LIVE · 1s</span></span>
+        <span class="pill">TTL: <strong id="ttlCfg" class="mono">—</strong></span>
+        <span class="pill">Prune: <strong id="pruneCfg" class="mono">—</strong></span>
+        <span class="pill">Uptime: <strong id="uptimeVal" class="mono">—</strong></span>
+        <button id="pauseBtn" type="button">Pause</button>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <section class="kpis" aria-label="Tracker metrics">
+      <div class="kpi"><div class="label">Torrents</div><div id="kTorrents" class="val accent">0</div></div>
+      <div class="kpi"><div class="label">Active Peers</div><div id="kPeers" class="val green">0</div></div>
+      <div class="kpi"><div class="label">Heartbeats</div><div id="kHeartbeats" class="val">0</div></div>
+      <div class="kpi"><div class="label">Swarm Queries</div><div id="kQueries" class="val">0</div></div>
+      <div class="kpi"><div class="label">Graceful Leaves</div><div id="kStopped" class="val amber">0</div></div>
+      <div class="kpi"><div class="label">Pruned Dead Peers</div><div id="kPruned" class="val red">0</div></div>
+      <div class="kpi"><div class="label">Conflicts (409)</div><div id="kConflicts" class="val">0</div></div>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Torrent Directory</h2>
+          <span id="dirCount" class="badge neutral">0 files</span>
+        </div>
+        <input id="searchInput" type="search" placeholder="Filter by file name or fileId…" />
+        <div id="dirList" class="dir-list"></div>
+      </section>
+
+      <section class="panel" id="detailPanel">
+        <div class="empty">Select a torrent from the Directory (or publish a file from any Peer) to inspect metadata, chunk availability, and live Soft-State TTL countdowns.</div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Control-Plane Event Log</h2>
+        <div id="eventFilters" class="filters"></div>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </div>
+
+  <script>
+    const EVENT_TYPES = ['ALL', 'REGISTER', 'PEER_JOIN', 'CHUNK_UPDATE', 'COMPLETED', 'PEER_STOPPED', 'PEER_PRUNED', 'CONFLICT'];
+    let snapshot = null;
+    let selectedFileId = null;
+    let eventFilter = 'ALL';
+    let paused = false;
+    let heatmapPage = 0;
+    const PAGE_SIZE = 256;
+
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtBytes = (n) => {
+      if (!Number.isFinite(n)) return '—';
+      if (n === 0) return '0 B';
+      const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)));
+      return `${(n / 1024 ** i).toFixed(i ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB'][i]}`;
+    };
+    const fmtDuration = (s) => {
+      const m = Math.floor(s / 60), h = Math.floor(m / 60);
+      return h > 0 ? `${h}h ${m % 60}m ${s % 60}s` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
+    };
+    const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour12: false }) : '—';
+
+    function renderFilters() {
+      const box = document.getElementById('eventFilters');
+      box.innerHTML = EVENT_TYPES.map(t =>
+        `<button type="button" class="${eventFilter === t ? 'active' : ''}" data-filter="${t}">${t}</button>`
+      ).join('');
+      box.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => { eventFilter = btn.dataset.filter; renderFilters(); renderLogs(); });
+      });
+    }
+
+    function renderDirectory() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const torrents = snapshot?.torrents || [];
+      document.getElementById('dirCount').textContent = `${torrents.length} file${torrents.length === 1 ? '' : 's'}`;
+      const filtered = torrents.filter(t =>
+        t.metadata.fileName.toLowerCase().includes(q) || t.metadata.fileId.toLowerCase().includes(q)
+      );
+      if (selectedFileId && !torrents.some(t => t.metadata.fileId === selectedFileId)) {
+        selectedFileId = torrents[0]?.metadata.fileId || null;
+      } else if (!selectedFileId && torrents.length > 0) {
+        selectedFileId = torrents[0].metadata.fileId;
+      }
+      const list = document.getElementById('dirList');
+      if (!filtered.length) {
+        list.innerHTML = `<div class="empty">${torrents.length ? 'No matching torrents.' : 'No torrents registered yet. Publish a file from any peer node.'}</div>`;
+        return;
+      }
+      list.innerHTML = filtered.map(t => {
+        const m = t.metadata;
+        const zeroCount = (t.unavailableChunks || []).length;
+        const selected = m.fileId === selectedFileId ? 'selected' : '';
+        return `<button type="button" class="dir-item ${selected}" data-id="${esc(m.fileId)}">
+          <div class="dir-item-top">
+            <span class="dir-name">${esc(m.fileName)}</span>
+            ${zeroCount > 0 ? `<span class="badge warn">${zeroCount} missing</span>` : `<span class="badge seeder">${t.activePeerCount} online</span>`}
+          </div>
+          <div class="muted">${fmtBytes(m.fileSize)} · ${m.totalChunks} chunks · S:${t.seederCount} / L:${t.leecherCount}</div>
+          <div class="muted mono" style="font-size:0.72rem">${esc(m.fileId.slice(0, 16))}…</div>
+        </button>`;
+      }).join('');
+      list.querySelectorAll('.dir-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedFileId = btn.dataset.id;
+          heatmapPage = 0;
+          renderDirectory();
+          renderDetail();
+        });
+      });
+    }
+
+    function renderDetail() {
+      const panel = document.getElementById('detailPanel');
+      const item = (snapshot?.torrents || []).find(t => t.metadata.fileId === selectedFileId);
+      if (!item) {
+        panel.innerHTML = '<div class="empty">Select a torrent from the Directory (or publish a file from any Peer) to inspect metadata, chunk availability, and live Soft-State TTL countdowns.</div>';
+        return;
+      }
+      const m = item.metadata;
+      const ttl = Math.max(1, snapshot.peerTtlSeconds || 20);
+      const totalPages = Math.max(1, Math.ceil(m.totalChunks / PAGE_SIZE));
+      if (heatmapPage >= totalPages) heatmapPage = 0;
+      const start = heatmapPage * PAGE_SIZE;
+      const end = Math.min(m.totalChunks, start + PAGE_SIZE);
+
+      let heatmapHtml = '';
+      if (m.totalChunks === 0) {
+        heatmapHtml = '<div class="muted">Empty file (0 chunks).</div>';
+      } else {
+        for (let i = start; i < end; i++) {
+          const count = item.availability[i] ?? 0;
+          const cls = count === 0 ? 'c0' : count === 1 ? 'c1' : 'c2';
+          heatmapHtml += `<div class="cell ${cls}" title="Chunk #${i} · ${count} online source(s) · SHA-256: ${esc(m.chunkHashes[i])}">
+            <small>#${i}</small><strong>${count}</strong>
+          </div>`;
+        }
+      }
+
+      const peersHtml = item.peers.length ? item.peers.map(p => {
+        const pctTtl = Math.max(0, Math.min(100, (p.remainingTtlSeconds / ttl) * 100));
+        const ttlCls = p.remainingTtlSeconds <= 5 ? 'ttl-crit' : p.remainingTtlSeconds <= 10 ? 'ttl-warn' : 'ttl-ok';
+        const roleCls = p.role === 'SEEDER' ? 'seeder' : 'leecher';
+        return `<tr>
+          <td><strong>${esc(p.username)}</strong><div class="muted mono" style="font-size:0.74rem">${esc(p.peerId)}</div></td>
+          <td class="mono">${esc(p.ipAddress)}:${p.tcpPort}</td>
+          <td><span class="badge ${roleCls}">${esc(p.role)}</span></td>
+          <td class="mono">${p.availableChunkCount}/${p.totalChunks} (${p.percentComplete}%)</td>
+          <td class="mono">${fmtTime(p.lastHeartbeat)}</td>
+          <td>
+            <div class="ttl-box">
+              <div class="ttl-track"><div class="ttl-fill ${ttlCls}" style="width:${pctTtl}%"></div></div>
+              <span class="mono" style="min-width:54px">${p.remainingTtlSeconds}s/${ttl}s</span>
+            </div>
+          </td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="6" class="empty">No active peers currently hold chunks of this file (all peers stopped or expired past TTL).</td></tr>';
+
+      panel.innerHTML = `
+        <div class="panel-head">
+          <div>
+            <h2>${esc(m.fileName)}</h2>
+            <div class="muted">Control-plane metadata &amp; live swarm membership (Tracker never stores file bytes)</div>
+          </div>
+          <a class="btn primary" href="/api/tracker/torrents/${encodeURIComponent(m.fileId)}/download" download>Download .torrent.json</a>
+        </div>
+
+        <dl class="meta-grid">
+          <div><dt>File ID (SHA-256)</dt><dd>${esc(m.fileId)}</dd></div>
+          <div><dt>File Size</dt><dd>${fmtBytes(m.fileSize)} (${m.fileSize.toLocaleString()} B)</dd></div>
+          <div><dt>Chunk Size / Count</dt><dd>${fmtBytes(m.chunkSize)} × ${m.totalChunks}</dd></div>
+          <div><dt>Swarm Health</dt><dd>${item.seederCount} Seeder(s) · ${item.leecherCount} Leecher(s) · ${(item.unavailableChunks || []).length} Unavailable</dd></div>
+        </dl>
+
+        <div>
+          <div class="panel-head" style="margin-bottom:8px">
+            <h2 style="font-size:0.92rem">Active Swarm &amp; Soft-State TTL Countdown</h2>
+            <span class="muted">Kill any peer terminal to watch its TTL drain to 0s and get pruned</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Peer</th><th>TCP Endpoint</th><th>Role</th><th>Chunks</th><th>Last Heartbeat</th><th>Soft-State TTL</th></tr></thead>
+              <tbody>${peersHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel-head" style="margin-bottom:8px">
+            <h2 style="font-size:0.92rem">Chunk Availability Heatmap</h2>
+            <span class="muted">Red: 0 sources · Amber: 1 scarce · Green: 2+ replicas${totalPages > 1 ? ` · Page ${heatmapPage + 1}/${totalPages}` : ''}</span>
+          </div>
+          <div class="heatmap">${heatmapHtml}</div>
+          ${totalPages > 1 ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+            <button type="button" id="prevPage" ${heatmapPage === 0 ? 'disabled' : ''}>Prev</button>
+            <span class="muted mono">Chunks ${start}–${end - 1}</span>
+            <button type="button" id="nextPage" ${heatmapPage + 1 >= totalPages ? 'disabled' : ''}>Next</button>
+          </div>` : ''}
+        </div>
+
+        <details class="hashes">
+          <summary>Inspect SHA-256 Chunk Hashes (${m.chunkHashes.length})</summary>
+          <ol start="0" class="hash-list">${m.chunkHashes.map(h => `<li>${esc(h)}</li>`).join('')}</ol>
+        </details>
+      `;
+
+      const prevBtn = document.getElementById('prevPage');
+      const nextBtn = document.getElementById('nextPage');
+      if (prevBtn) prevBtn.addEventListener('click', () => { heatmapPage = Math.max(0, heatmapPage - 1); renderDetail(); });
+      if (nextBtn) nextBtn.addEventListener('click', () => { heatmapPage = Math.min(totalPages - 1, heatmapPage + 1); renderDetail(); });
+    }
+
+    function renderLogs() {
+      const box = document.getElementById('logBox');
+      const all = snapshot?.recentEvents || [];
+      const filtered = all.filter(e => eventFilter === 'ALL' || e.type === eventFilter).slice().reverse();
+      if (!filtered.length) {
+        box.innerHTML = '<div class="empty">Waiting for control-plane events (REGISTER, PEER_JOIN, CHUNK_UPDATE, PEER_STOPPED, PEER_PRUNED)…</div>';
+        return;
+      }
+      box.innerHTML = filtered.map(e => `<div class="log-line">
+        <span class="log-time">#${e.sequence} ${fmtTime(e.timestamp)}</span>
+        <span class="ev-tag ev-${esc(e.type)}">${esc(e.type)}</span>
+        <span>${esc(e.message)}</span>
+      </div>`).join('');
+    }
+
+    function renderAll() {
+      if (!snapshot) return;
+      const m = snapshot.metrics;
+      document.getElementById('ttlCfg').textContent = `${snapshot.peerTtlSeconds}s`;
+      document.getElementById('pruneCfg').textContent = `${snapshot.pruneIntervalMs}ms`;
+      document.getElementById('uptimeVal').textContent = fmtDuration(snapshot.uptimeSeconds);
+      document.getElementById('kTorrents').textContent = m.totalTorrents;
+      document.getElementById('kPeers').textContent = m.uniqueActivePeers;
+      document.getElementById('kHeartbeats').textContent = m.heartbeats.toLocaleString();
+      document.getElementById('kQueries').textContent = (m.swarmQueries + m.availabilityQueries).toLocaleString();
+      document.getElementById('kStopped').textContent = m.stoppedLeaves;
+      document.getElementById('kPruned').textContent = m.prunedDeadPeers;
+      document.getElementById('kConflicts').textContent = m.conflicts;
+      renderDirectory();
+      renderDetail();
+      renderLogs();
+    }
+
+    async function poll() {
+      const pill = document.getElementById('connPill');
+      const txt = document.getElementById('connText');
+      try {
+        const res = await fetch('/api/tracker/status', { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        snapshot = await res.json();
+        pill.classList.remove('offline');
+        txt.textContent = paused ? 'PAUSED' : 'LIVE · 1s';
+        renderAll();
+      } catch (err) {
+        pill.classList.add('offline');
+        txt.textContent = 'OFFLINE';
+      }
+    }
+
+    document.getElementById('searchInput').addEventListener('input', renderDirectory);
+    document.getElementById('refreshBtn').addEventListener('click', poll);
+    document.getElementById('pauseBtn').addEventListener('click', (e) => {
+      paused = !paused;
+      e.target.textContent = paused ? 'Resume' : 'Pause';
+      document.getElementById('connText').textContent = paused ? 'PAUSED' : 'LIVE · 1s';
+      if (!paused) poll();
+    });
+
+    renderFilters();
+    poll();
+    setInterval(() => { if (!paused) poll(); }, 1000);
+  </script>
+</body>
+</html>
