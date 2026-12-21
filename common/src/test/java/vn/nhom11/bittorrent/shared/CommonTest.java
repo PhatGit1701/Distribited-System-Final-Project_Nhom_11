@@ -33,6 +33,36 @@ class CommonTest {
         assertEquals(1, m.chunkHashes().size());
         assertThrows(IllegalArgumentException.class, () -> new TorrentMetadata(hash, "a", 1, 3, 0, List.of(), "http://localhost"));
         assertThrows(IllegalArgumentException.class, () -> new TorrentMetadata(hash, "../a", 0, 3, 0, List.of(), "http://localhost"));
+        assertThrows(IllegalArgumentException.class, () -> new TorrentMetadata(Hashing.fileId("a", 1, 3), "a", 1, 3, 1, List.of("not-a-hex-hash"), "http://localhost:8080"));
+        assertThrows(IllegalArgumentException.class, () -> new TorrentMetadata(Hashing.fileId("a", 1, 3), "a", 1, 3, 1, List.of(hash), "ftp://localhost:8080"));
+    }
+
+    @Test void handlesBoundaryChunkSizesAndRejectsOversizedMetadata() throws Exception {
+        // Smaller than 1 chunk
+        Path small = temp.resolve("small.bin");
+        Files.write(small, new byte[]{10, 20});
+        var smallMeta = TorrentGenerator.generate(small, 4, "http://localhost:8080");
+        assertEquals(1, smallMeta.totalChunks());
+        assertEquals(2, smallMeta.chunkLength(0));
+
+        // Exact multiple of chunk size (2 full chunks)
+        Path exact = temp.resolve("exact.bin");
+        Files.write(exact, new byte[]{1, 2, 3, 4, 5, 6, 7, 8});
+        var exactMeta = TorrentGenerator.generate(exact, 4, "http://localhost:8080");
+        assertEquals(2, exactMeta.totalChunks());
+        assertEquals(4, exactMeta.chunkLength(0));
+        assertEquals(4, exactMeta.chunkLength(1));
+        assertEquals(Hashing.sha256(new byte[]{1, 2, 3, 4}), exactMeta.chunkHashes().get(0));
+        assertEquals(Hashing.sha256(new byte[]{5, 6, 7, 8}), exactMeta.chunkHashes().get(1));
+        assertThrows(IllegalArgumentException.class, () -> exactMeta.chunkLength(-1));
+        assertThrows(IllegalArgumentException.class, () -> exactMeta.chunkLength(2));
+
+        // Reject oversized metadata file (> 8 MiB)
+        Path huge = temp.resolve("oversized.torrent.json");
+        try (var raf = new RandomAccessFile(huge.toFile(), "rw")) {
+            raf.setLength(8L * 1024 * 1024 + 16);
+        }
+        assertThrows(IOException.class, () -> TorrentGenerator.read(huge));
     }
 
     @Test void roundTripsAllWireFramesUsingStandardUtf8() throws Exception {

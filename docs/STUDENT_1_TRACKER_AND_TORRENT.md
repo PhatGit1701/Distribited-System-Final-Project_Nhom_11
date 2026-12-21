@@ -7,14 +7,16 @@ Theo đề bài **Track A: Hybrid P2P File-Sharing System ("BitTorrent-Lite")**:
 
 | Yêu cầu trong Đề bài / Giáo trình | Trạng thái | Vị trí cài đặt trong Code hiện tại |
 | :--- | :---: | :--- |
-| Cắt file thành các chunk kích thước cố định (`256 KiB`), tính mã băm `SHA-256` từng chunk để sinh `.torrent` metadata | **Đạt 100%** | `TorrentMetadata.java`, `TorrentGenerator.java`, `Hashing.java` |
-| Central Tracker & Directory Server xử lý đồng thời nhiều Peer đăng ký và truy vấn danh mục file | **Đạt 100%** | `TrackerController.java`, `TrackerService.java` (`ConcurrentHashMap`) |
-| Theo dõi chính xác danh sách các Peer đang online giữ từng chunk cụ thể của mỗi file (Swarm & Chunk Availability) | **Đạt 100%** | `TrackerService.heartbeat()`, `TrackerService.swarm()`, `TrackerService.availability()` |
-| Cơ chế **Soft-State Heartbeats**: Tự động loại bỏ các Peer bị tắt đột ngột / mất kết nối (dead peers) khi quá hạn TTL | **Đạt 100%** | `TrackerService.scheduledPrune()` (`@Scheduled` mỗi 5s, TTL = 20s) + lọc `isAlive()` ngay khi đọc |
+| Cắt file thành các chunk kích thước cố định (`256 KiB`), tính mã băm `SHA-256` từng chunk để sinh `.torrent` metadata + công cụ CLI độc lập `generate` / `inspect` / `verify` | **Đạt 100%** | `TorrentMetadata.java`, `TorrentGenerator.java`, `Hashing.java`, `TorrentCli.java` |
+| Central Tracker & Directory Server xử lý đồng thời nhiều Peer đăng ký và truy vấn danh mục file (kiểm chứng tải 32 luồng) | **Đạt 100%** | `TrackerController.java`, `TrackerService.java` (`ConcurrentHashMap`), `TrackerConcurrencyTest.java` |
+| Theo dõi chính xác danh sách các Peer đang online giữ từng chunk cụ thể của mỗi file (Swarm & Chunk Availability) + tải `.torrent.json` trực tiếp | **Đạt 100%** | `TrackerService.heartbeat()`, `TrackerService.swarm()`, `TrackerService.availability()`, `GET /api/tracker/torrents/{fileId}/download` |
+| Cơ chế **Soft-State Heartbeats**: Tự động loại bỏ Peer chết khi quá hạn TTL (`20s`) + lọc ngay lúc đọc + quan sát trực tiếp qua **Tracker Control-Plane Console** (`http://localhost:8080`) | **Đạt 100%** | `TrackerService.scheduledPrune()`, `TrackerObservability.java`, `static/index.html` |
 
-**Liên hệ Lý thuyết Hệ thống Phân tán (Lecture 01, 02, 04 & Chapter 2 Sec. 2.2.3)**:
-- Mô hình **Hybrid P2P (Kiến trúc Lai)**: Khắc phục điểm yếu nghẽn cổ chai băng thông của Client-Server thuần túy vì **Tracker chỉ lưu chỉ mục metadata và địa chỉ IP:Port của các Peer** (Control Plane), tuyệt đối **không lưu hay truyền nội dung file** (Data Plane diễn ra trực tiếp giữa các Peer).
-- Thiết kế **Soft-State (Trạng thái mềm)**: Trạng thái online của một Peer trên Tracker có thời hạn sống (`TTL = 20 giây`). Nếu Peer không gửi nhịp tim (`heartbeat`) định kỳ để làm mới, Tracker tự động thu hồi trạng thái mà không cần giao thức bắt tay đóng kết nối phức tạp khi Peer bị crash hoặc rớt mạng.
+**Liên hệ Lý thuyết Hệ thống Phân tán (Tanenbaum & van Steen, 2nd Ed. — Lecture 01, 02, 04; Ch. 2 §2.2.3 Fig. 2-14 & Prob. 18; Ch. 3 §3.4.1)**:
+- **Hybrid P2P (Ch. 2 §2.2.3, Fig. 2-14)**: Kết hợp tra cứu tập trung (Control Plane: `.torrent` metadata + Tracker Directory) với truyền dữ liệu phi tập trung P2P (Data Plane trực tiếp giữa các Peer). Tracker **tuyệt đối không lưu hay trung chuyển byte nội dung file**.
+- **Naming Taxonomy (Lecture 02)**: Tách biệt rõ **Name** thân thiện người dùng (`fileName`), **Identifier** bất biến (`fileId`), và **Address** động (`ipAddress:tcpPort`) — Tracker đóng vai trò Directory phân giải `fileId` → danh sách địa chỉ endpoint của các Peer đang hoạt động.
+- **Soft-State Server Design (Ch. 3 §3.4.1 & Lecture 04)**: Trạng thái online của Peer có thời hạn sống hữu hạn (`TTL = 20 giây`). Nếu Peer không gửi heartbeat định kỳ để làm mới, Tracker tự động thu hồi trạng thái mà không cần giao thức ngắt kết nối phức tạp khi Peer crash hoặc rớt mạng.
+- **HTTP Tracker (Ch. 2, Lab Assignment Prob. 18)**: Sử dụng HTTP REST server chuẩn (Spring Boot + Tomcat đa luồng) làm Tracker để đơn giản hóa Control Plane và dễ giám sát, trong khi truyền chunk P2P dùng giao thức TCP nhị phân riêng.
 
 ---
 
@@ -22,31 +24,33 @@ Theo đề bài **Track A: Hybrid P2P File-Sharing System ("BitTorrent-Lite")**:
 
 ```mermaid
 sequenceDiagram
+    participant CLI as TorrentCli (Standalone)
     participant P1 as Peer 1 (Seeder)
     participant TG as TorrentGenerator (common)
-    participant TR as TrackerService (tracker-server)
+    participant TR as TrackerService + TrackerObservability
+    participant UI as Tracker Console (:8080)
     participant P2 as Peer 2 (Leecher)
 
-    Note over P1,TG: 1. Tạo Metadata .torrent
+    Note over CLI,TG: 0. Demo độc lập .torrent CLI (generate / inspect / verify)
+    CLI->>TG: generate(file, 256 KiB, trackerUrl) -> file.torrent.json
+
+    Note over P1,TR: 1. Tạo Metadata & Đăng ký Torrent lên Directory
     P1->>TG: generate(file, 256 KiB, trackerUrl)
     TG-->>P1: TorrentMetadata (fileId, fileSize, chunkHashes[])
-
-    Note over P1,TR: 2. Đăng ký Torrent lên Directory
     P1->>TR: POST /api/tracker/torrents (metadata + IP:Port)
-    TR->>TR: Lưu torrents[fileId] & khởi tạo swarms[fileId][peer1] (đủ 100% chunks)
+    TR->>TR: Lưu torrents[fileId], swarms[fileId][peer1] & ghi sự kiện REGISTER
 
-    Note over P1,TR: 3. Soft-state Heartbeat định kỳ (mỗi 5 giây)
+    Note over P1,TR: 2. Soft-state Heartbeat định kỳ (mỗi 5 giây)
     P1->>TR: POST /api/tracker/heartbeat (availableChunks, lastHeartbeat = now)
 
-    Note over P2,TR: 4. Leecher tìm File & khám phá Swarm
-    P2->>TR: GET /api/tracker/torrents
-    TR-->>P2: Danh sách TorrentMetadata
-    P2->>TR: GET /api/tracker/swarm/{fileId}
-    TR->>TR: Lọc các Peer còn sống (now - lastHeartbeat <= 20s)
+    Note over P2,TR: 3. Leecher khám phá Directory & Swarm
+    P2->>TR: GET /api/tracker/torrents & GET /api/tracker/swarm/{fileId}
+    TR->>TR: Lọc đọc (read-time isAlive <= 20s)
     TR-->>P2: Danh sách PeerNodeInfo (IP, tcpPort, availableChunks)
 
-    Note over TR: 5. Tác vụ nền @Scheduled (mỗi 5 giây)
-    TR->>TR: pruneDeadPeers() xóa mọi Peer quá 20s không gửi heartbeat
+    Note over TR,UI: 4. Giám sát trực tiếp & Tự động dọn Dead Peers
+    UI->>TR: GET /api/tracker/status (polling 1s: TTL bar, Heatmap, Event Log)
+    TR->>TR: @Scheduled pruneDeadPeers() dùng CAS remove(key, current) -> log PEER_PRUNED
 ```
 
 ---
@@ -55,114 +59,121 @@ sequenceDiagram
 
 | Module | Đường dẫn File | Vai trò chính |
 | :--- | :--- | :--- |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/Hashing.java` | Tiện ích băm mật mã `SHA-256` và định danh `fileId` cố định cho mỗi file. |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/TorrentMetadata.java` | Cấu trúc dữ liệu bất biến (Java `record`) biểu diễn thông tin `.torrent` và kiểm tra tính hợp lệ dữ liệu. |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/TorrentGenerator.java` | Đọc luồng file theo từng khối `256 KiB`, tính danh sách `chunkHashes`, ghi/đọc file `metadata.torrent.json`. |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/HeartbeatRequest.java` | Bản tin JSON Peer gửi lên Tracker định kỳ (gồm `availableChunks` và sự kiện vòng đời `started`/`completed`/`stopped`). |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/PeerNodeInfo.java` | Thông tin một Peer đang hoạt động trong Swarm kèm mốc thời gian `lastHeartbeat`. |
-| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/SwarmAvailability.java` | Thống kê số lượng nguồn hiện có cho từng chunk (`availability[]`) và danh sách chunk mất nguồn (`unavailableChunks[]`). |
-| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/TrackerApplication.java` | Điểm khởi chạy Spring Boot của Central Tracker (mặc định cổng `8080`), bật `@EnableScheduling` và cung cấp `Clock` chuẩn UTC. |
-| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/controller/TrackerController.java` | Tầng REST API nhận HTTP requests từ các Peer nodes. |
-| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/service/TrackerService.java` | Trái tim của Student 1: Quản lý đồng thời danh mục Torrent, trạng thái Swarm và dọn dẹp Dead Peers. |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/Hashing.java` | Tiện ích băm mật mã `SHA-256` và sinh `fileId`. |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/TorrentMetadata.java` | Java `record` bất biến biểu diễn `.torrent` metadata và validate chặt chẽ (chống Path Traversal, sai số chunk, sai SHA-256). |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/TorrentGenerator.java` | Đọc luồng file theo từng khối `256 KiB`, tính danh sách `chunkHashes`, ghi/đọc file `.torrent.json` (giới hạn tối đa `8 MiB`). |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/HeartbeatRequest.java` | Bản tin JSON Peer gửi lên Tracker định kỳ (`availableChunks` + sự kiện `started`/`completed`/`stopped`). |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/PeerNodeInfo.java` | Thông tin một Peer đang hoạt động trong Swarm kèm mốc `lastHeartbeat`. |
+| `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/SwarmAvailability.java` | Thống kê số lượng bản sao cho từng chunk (`availability[]`) và danh sách chunk mất nguồn (`unavailableChunks[]`). |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/TrackerApplication.java` | Điểm khởi chạy Spring Boot của Tracker (`:8080`, `@EnableScheduling`, `Clock` UTC) và điều hướng lệnh `torrent ...` sang `TorrentCli`. |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/controller/TrackerController.java` | Tầng REST API nhận request từ Peer và cung cấp endpoint quan sát `/status`, tải `.torrent.json`. |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/service/TrackerService.java` | Trái tim của Student 1: Quản lý đồng thời Directory, Swarm, Soft-State TTL và CAS pruning. |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/service/TrackerObservability.java` | Bộ đếm `LongAdder` lock-free, ring buffer 200 sự kiện Control Plane và SLF4J structured logging. |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/dto/TrackerEvent.java` & `TrackerStatusSnapshot.java` | DTO bất biến cho luồng sự kiện và ảnh chụp trạng thái Control Plane. |
+| `tracker-server` | `tracker-server/src/main/java/vn/nhom11/bittorrent/tracker/cli/TorrentCli.java` | Công cụ CLI độc lập: `generate`, `inspect`, `verify` file `.torrent.json`. |
+| `tracker-server` | `tracker-server/src/main/resources/static/index.html` | Giao diện **Tracker Control-Plane Console** (HTML/CSS/JS thuần tại `http://localhost:8080`). |
 
 ---
 
-## 4. Giải thích Chi tiết Từng Class & Từng Hàm trong Code
+## 4. Giải thích Chi tiết Cơ chế Kỹ thuật Chính
 
-### 4.1. Tạo `.torrent` Metadata (`Hashing`, `TorrentMetadata`, `TorrentGenerator`)
+### 4.1. Tạo & Kiểm tra `.torrent` Metadata (`TorrentGenerator`, `TorrentMetadata`, `TorrentCli`)
+- **Đọc stream chống tràn RAM**: `TorrentGenerator.generate()` đọc từng khối `input.readNBytes(chunkSize)` (`256 KiB`), băm `SHA-256` ngay, kiểm tra `bytesRead == size` để phát hiện file bị sửa ngay trong lúc băm.
+- **Xử lý biên chặt chẽ**: Hỗ trợ cả file rỗng (`0 byte` → `0 chunks`), file nhỏ hơn 1 chunk, file chẵn bội số chunk và chunk cuối lẻ (`chunkLength(i) = Math.min(chunkSize, fileSize - i * chunkSize)`).
+- **Công cụ CLI độc lập (`TorrentCli`)**:
+  - `torrent generate <file> [--chunk-size 262144] [--tracker http://localhost:8080] [--out file.torrent.json]`
+  - `torrent inspect <file.torrent.json> [--all]`
+  - `torrent verify <file.torrent.json> <local-file>` — băm kiểm tra từng chunk trên đĩa và chỉ rõ chính xác `chunkIndex` nào bị sai lệch nếu dữ liệu hỏng.
 
-1. **`Hashing.java`**:
-   - `sha256(byte[] bytes)`: Sử dụng `MessageDigest.getInstance("SHA-256")` của JDK kết hợp `HexFormat.of().formatHex(...)` để sinh chuỗi hex 64 ký tự chữ thường.
-   - `fileId(String fileName, long fileSize, int chunkSize)`: Sinh mã định danh duy nhất cho torrent bằng `SHA-256(fileName + fileSize + chunkSize)`.
-
-2. **`TorrentMetadata.java`**:
-   - Hằng số mặc định: `DEFAULT_CHUNK_SIZE = 262144` (`256 KiB`), `MAX_CHUNK_SIZE = 16 MiB`, `MAX_CHUNKS = 100,000`.
-   - **Compact Constructor kiểm tra an toàn**:
-     - Chặn tấn công Path Traversal trong `fileName` (cấm `/`, `\`, `:`, `..`, ký tự điều khiển).
-     - Kiểm tra công thức số lượng chunk: nếu `fileSize == 0` thì `totalChunks == 0`, ngược lại `totalChunks == 1 + (fileSize - 1) / chunkSize`.
-     - Đảm bảo `chunkHashes.size() == totalChunks` và mọi phần tử đều đúng chuẩn SHA-256 hex (`[0-9a-f]{64}`), sau đó bọc bất biến bằng `List.copyOf(chunkHashes)`.
-   - `chunkLength(int index)`: Tính độ dài byte chính xác của chunk thứ `index`. Các chunk đầu dài đúng `chunkSize` (`256 KiB`), riêng **chunk cuối cùng** có thể ngắn hơn: `Math.min(chunkSize, fileSize - index * chunkSize)`.
-
-3. **`TorrentGenerator.java`**:
-   - `generate(Path file, int chunkSize, String trackerUrl)`:
-     - Mở `InputStream` đọc tuần tự từng khối `input.readNBytes(chunkSize)` (không nạp toàn bộ file lớn vào RAM cùng lúc, tránh tràn bộ nhớ `OutOfMemoryError`).
-     - Với mỗi khối đọc được, tính ngay `Hashing.sha256(chunk)` đưa vào danh sách `hashes`.
-     - Kiểm tra `bytesRead == size` để phát hiện trường hợp file bị chỉnh sửa ngay trong lúc đang băm.
-     - Trả về đối tượng `TorrentMetadata` hoàn chỉnh.
-   - `write(TorrentMetadata, Path)` & `read(Path)`: Lưu và khôi phục metadata dưới dạng file JSON tường minh (`metadata.torrent.json`), giới hạn kích thước đọc tối đa `8 MiB` để chống tấn công làm cạn bộ nhớ.
+### 4.2. Quản lý Directory, Swarm Đồng thời & Soft-State (`TrackerService`)
+- **Hai `ConcurrentHashMap` không cần khóa toàn cục khi đọc/heartbeat**:
+  - `torrents`: `fileId -> TorrentMetadata`
+  - `swarms`: `fileId -> (peerId -> PeerNodeInfo)`
+- **`register()` đồng bộ (`synchronized`)**: Chống race condition khi nhiều Peer cùng đăng ký một `fileId`; nếu khác `chunkHashes` lập tức trả `409 CONFLICT` và ghi log `CONFLICT`, bảo vệ tính toàn vẹn danh mục.
+- **Lọc kép Soft-State (Read-Time + Background Pruning)**:
+  - Mọi truy vấn `swarm()` / `availability()` / `statusSnapshot()` đều lọc `.filter(this::isAlive)` ngay lúc đọc → Peer quá hạn TTL không bao giờ xuất hiện ngay cả khi `@Scheduled` chưa tới chu kỳ chạy.
+  - Luồng nền `@Scheduled` mỗi 5 giây gọi `pruneDeadPeers()` sử dụng thao tác nguyên tử **`swarm.remove(entry.getKey(), current)`** (Compare-And-Remove): nếu đúng mili-giây đó Peer vừa kịp gửi heartbeat mới ghi đè giá trị khác vào Map thì lệnh xóa tự động bỏ qua, **không bao giờ xóa nhầm Peer vừa sống lại**.
+- **Control-Plane Observability (`TrackerObservability`)**:
+  - Dùng `LongAdder` cho bộ đếm và `ConcurrentLinkedDeque` giới hạn 200 sự kiện gần nhất.
+  - Chỉ phát log/sự kiện khi trạng thái thực sự thay đổi (`REGISTER`, `PEER_JOIN`, `CHUNK_UPDATE`, `COMPLETED`, `PEER_STOPPED`, `PEER_PRUNED`, `CONFLICT`), không làm nhiễu console bởi các keep-alive heartbeat lặp lại mỗi 5 giây.
 
 ---
 
-### 4.2. Quản lý Danh mục & Swarm Đồng thời (`TrackerService.java`)
-
-`TrackerService` lưu trữ toàn bộ trạng thái trong RAM bằng **2 cấu trúc dữ liệu an toàn đa luồng (Thread-safe)** mà không cần Database ngoài:
-- `ConcurrentHashMap<String, TorrentMetadata> torrents`: Ánh xạ `fileId -> TorrentMetadata`.
-- `ConcurrentHashMap<String, ConcurrentHashMap<String, PeerNodeInfo>> swarms`: Ánh xạ 2 tầng `fileId -> (peerId -> PeerNodeInfo)`.
-
-#### Chi tiết từng phương thức trong `TrackerService`:
-
-1. **`validateEndpoint(String peerId, String address, int port)`**:
-   - Kiểm tra định dạng `peerId` (`[a-zA-Z0-9_-]{1,128}`), địa chỉ IP/host hợp lệ và `port` nằm trong `[1..65535]`. Nếu sai ném `IllegalArgumentException` (được `ApiErrors` chuyển thành HTTP `400 Bad Request`).
-
-2. **`register(TorrentMetadata metadata, String peerId, String username, String ipAddress, int tcpPort)`**:
-   - Đánh dấu `synchronized` để chống race condition khi 2 Peer cùng đăng ký một `fileId` tại cùng một thời điểm.
-   - Kiểm tra xung đột: nếu `fileId` đã tồn tại trên Tracker nhưng nội dung `chunkHashes` khác với bản đã lưu (`!existing.equals(metadata)`), ném lỗi `409 CONFLICT` để bảo vệ tính toàn vẹn danh mục.
-   - Lưu `torrents.put(metadata.fileId(), metadata)`.
-   - Tạo tập chỉ số đầy đủ từ `0 .. totalChunks - 1` và gọi luôn `heartbeat(..., event = "started")` để ghi nhận Peer vừa publish chính là **Seeder đầu tiên** trong Swarm.
-
-3. **`list()` & `get(String fileId)`**:
-   - `list()`: Trả về toàn bộ danh sách file hiện có trên hệ thống, sắp xếp ổn định theo `fileName` rồi đến `fileId`.
-   - `get(String fileId)`: Tìm torrent theo `fileId`; nếu không tồn tại thì ném `404 TORRENT_NOT_FOUND`.
-
-4. **`heartbeat(HeartbeatRequest r)`**:
-   - Xử lý bản tin nhịp tim định kỳ từ các Peer gửi lên:
-     1. Kiểm tra `fileId` có tồn tại và mọi chỉ số trong `availableChunks` phải nằm trong `[0, totalChunks)`.
-     2. Kiểm tra `event` hợp lệ (`null`, `"started"`, `"completed"`, hoặc `"stopped"`). Nếu `event == "completed"` thì bắt buộc Peer phải nắm giữ đủ 100% số chunk (`availableChunks.size() == totalChunks`).
-     3. **Xử lý rời Swarm chủ động (`"stopped"`)**: Khi Peer bấm *Stop seeding*, *Delete local* hoặc tắt ứng dụng một cách bình thường, nó gửi `event = "stopped"`. Tracker gọi ngay `swarm.remove(r.peerId())` để xóa tức thì Peer đó khỏi Swarm mà không cần chờ hết 20 giây TTL (trong khi `torrents.get(fileId)` vẫn giữ nguyên cho các Peer khác tiếp tục chia sẻ).
-     4. **Làm mới Soft-state**: Với các nhịp tim thông thường, Tracker tạo bản ghi `PeerNodeInfo` mới mang dấu thời gian hiện tại `Instant now = clock.instant()` và cập nhật nguyên tử vào `swarm.put(r.peerId(), info)`.
-
-5. **`swarm(String fileId)`**:
-   - Trả về danh sách các Peer đang hoạt động của một file.
-   - **Cơ chế lọc kép (Read-time filtering)**: Ngay lúc đọc, hàm gọi `.filter(this::isAlive)` để loại bỏ ngay lập tức bất kỳ Peer nào đã quá hạn TTL dù luồng quét định kỳ chưa kịp chạy tới, đảm bảo Leecher luôn nhận được danh sách Peer tươi mới nhất.
-
-6. **`availability(String fileId)`**:
-   - Duyệt qua tất cả các active peers của `fileId`, cộng dồn mảng đếm `int[] counts = new int[metadata.totalChunks()]`.
-   - Trả về `SwarmAvailability(fileId, availability, unavailable)` cho biết mỗi chunk hiện đang có bao nhiêu Peer nắm giữ và những chunk nào đang có `0` nguồn (`unavailableChunks`) để giao diện và Downloader cảnh báo kịp thời.
-
-7. **`scheduledPrune()` & `pruneDeadPeers()` & `isAlive(PeerNodeInfo)`**:
-   - `isAlive(peer)`: Kiểm tra `Duration.between(peer.lastHeartbeat(), clock.instant()) <= peerTtl` (mặc định `peerTtl = 20 giây`).
-   - `scheduledPrune()`: Được Spring gọi tự động mỗi `5000 ms` (`@Scheduled(fixedDelayString = "${tracker.swarm.prune-ms:5000}")`).
-   - `pruneDeadPeers()`: Duyệt qua mọi Swarm, nếu thấy `!isAlive(current)` thì xóa bằng thao tác nguyên tử **`swarm.remove(entry.getKey(), current)`** (2 tham số: chỉ xóa nếu giá trị trong Map vẫn đúng là bản ghi `current` cũ — nếu đúng mili-giây đó Peer vừa kịp gửi một heartbeat mới vào Map thì `current` đã khác nên lệnh `remove` sẽ tự động bỏ qua, **không bao giờ xóa nhầm Peer vừa sống lại!**).
-
----
-
-## 5. Đặc tả REST API của Tracker & Kiểm thử Tự động
+## 5. Đặc tả REST API của Tracker & Bộ Kiểm thử Tự động
 
 ### Bảng REST Endpoints (`TrackerController.java`)
 
 | HTTP Method | Endpoint | Chức năng |
 | :---: | :--- | :--- |
-| `POST` | `/api/tracker/torrents?peerId=...&username=...&ipAddress=...&tcpPort=...` | Đăng ký `.torrent` metadata mới và thêm Seeder đầu tiên vào Swarm (`201 Created`). |
+| `POST` | `/api/tracker/torrents?peerId=...&username=...&ipAddress=...&tcpPort=...` | Đăng ký `.torrent` metadata mới và thêm Seeder đầu tiên (`201 Created`, `409 Conflict` nếu lệch hash). |
 | `GET` | `/api/tracker/torrents` | Lấy danh sách toàn bộ file trong Directory. |
 | `GET` | `/api/tracker/torrents/{fileId}` | Lấy chi tiết metadata (kích thước chunk, mảng SHA-256) của 1 file. |
-| `POST` | `/api/tracker/heartbeat` | Gửi heartbeat cập nhật danh sách `availableChunks` hoặc báo rời Swarm (`"stopped"`). |
-| `GET` | `/api/tracker/swarm/{fileId}` | Lấy danh sách các Peer đang online giữ chunk của `fileId`. |
-| `GET` | `/api/tracker/availability/{fileId}` | Thống kê số lượng bản sao hiện có của từng chunk trong Swarm. |
+| `GET` | `/api/tracker/torrents/{fileId}/download` | Tải trực tiếp file `.torrent.json` (attachment). |
+| `POST` | `/api/tracker/heartbeat` | Gửi heartbeat cập nhật `availableChunks` hoặc rời Swarm tức thì (`event = "stopped"`). |
+| `GET` | `/api/tracker/swarm/{fileId}` | Lấy danh sách Peer đang online (đã lọc TTL lúc đọc). |
+| `GET` | `/api/tracker/availability/{fileId}` | Thống kê số lượng bản sao cho từng chunk và danh sách chunk `0` nguồn. |
+| `GET` | `/api/tracker/status` | Ảnh chụp toàn bộ Control Plane (uptime, metrics, TTL còn lại từng peer, event log) cho Tracker Console. |
+| `GET` | `/` | Giao diện **Tracker Control-Plane Console** (`static/index.html`). |
 
-### Kiểm thử chứng minh (`CommonTest.java` & `TrackerIntegrationTest.java`)
-- Chạy lệnh: `mvn -pl common,tracker-server test`
-- `CommonTest`: Kiểm chứng chia chunk cho cả file rỗng, file nhỏ hơn 1 chunk, file chia lẻ chunk cuối, và phát hiện sai lệch SHA-256.
-- `TrackerIntegrationTest`: Dùng `MutableClock` giả lập trôi thời gian quá 20 giây để chứng minh `pruneDeadPeers()` tự động loại bỏ chính xác Peer chết và giữ lại Peer còn gửi heartbeat.
+### Bộ kiểm thử tự động chứng minh cho Student 1
+Chạy lệnh:
+```powershell
+mvn -pl common,tracker-server test
+```
+- **`CommonTest.java`**: File rỗng, file nhỏ hơn 1 chunk, chẵn bội số chunk, lẻ chunk cuối, từ chối metadata sai hash/sai URL/vượt quá `8 MiB`, và framing `WireCodec`.
+- **`TrackerIntegrationTest.java` (8 kịch bản MockMvc)**:
+  - Đăng ký torrent, cập nhật swarm, `availability` và `pruneDeadPeers` với `MutableClock`.
+  - **Read-time expiry**: quá hạn 20s chưa gọi `pruneDeadPeers` nhưng `/swarm` và `/availability` đã ẩn peer chết.
+  - **Graceful stop (`stopped`)**: xóa khỏi swarm ngay lập tức, vẫn giữ Directory entry.
+  - **Idempotent re-register**: đăng ký lại với IP/Port mới thay thế endpoint cũ, không trùng lặp.
+  - **`409 CONFLICT`**, **`400 INVALID_REQUEST` / `MALFORMED_JSON`**, **`404 TORRENT_NOT_FOUND`**, file rỗng `0 byte`, `/status`, `/download` và Web Console HTML.
+- **`TrackerConcurrencyTest.java` (3 kịch bản đa luồng)**:
+  - **32 luồng đồng thời** chạy `register`, `heartbeat`, `swarm`, `availability`, `statusSnapshot` và `pruneDeadPeers` (đo thông lượng thực tế ops/sec, 0 race condition).
+  - **16 luồng tranh chấp `register()` lệch hash** cùng `fileId`: đảm bảo đúng 1 luồng thắng và 15 luồng nhận `409 CONFLICT`.
+  - **Kiểm chứng CAS safety**: Peer vừa được hồi sinh bằng heartbeat mới không bao giờ bị `pruneDeadPeers` xóa nhầm.
+- **`TorrentCliTest.java`**: Kiểm chứng đầy đủ `generate`, `inspect`, `verify` (file chuẩn pass, sửa 1 byte phát hiện đúng chỉ số chunk hỏng, file cắt cụt báo lệch kích thước).
 
 ---
 
-## 6. Câu hỏi Vấn đáp Thường gặp cho Student 1
+## 6. Kịch bản Demo 3 Phút Riêng cho Student 1
+
+1. **Demo `.torrent` CLI độc lập (~45 giây)**:
+   ```powershell
+   # Sinh file .torrent.json từ một file mẫu
+   java -jar tracker-server/target/tracker-server-0.1.0-SNAPSHOT.jar torrent generate sample.bin --out sample.torrent.json
+   # Xem nội dung metadata & SHA-256 chunk hashes
+   java -jar tracker-server/target/tracker-server-0.1.0-SNAPSHOT.jar torrent inspect sample.torrent.json
+   # Xác minh tính toàn vẹn từng chunk của file gốc
+   java -jar tracker-server/target/tracker-server-0.1.0-SNAPSHOT.jar torrent verify sample.torrent.json sample.bin
+   ```
+2. **Demo Central Tracker & Soft-State TTL trực tiếp (~1 phút 30 giây)**:
+   - Mở **Tracker Control-Plane Console** tại `http://localhost:8080`.
+   - Khi Peer 1 publish file và Peer 2 tải xong, chỉ cho giảng viên thấy:
+     - Directory hiển thị file, bấm **Download `.torrent.json`** tải trực tiếp metadata.
+     - **Chunk Availability Heatmap** chuyển từ vàng (`1` nguồn) sang xanh (`2` nguồn).
+     - Bảng **Active Swarm** hiển thị thanh đếm ngược **Soft-State TTL (`20s`)** tự reset mỗi 5 giây khi Peer gửi heartbeat.
+   - **Tắt đột ngột cửa sổ terminal của `peer-2`** (mô phỏng crash): quan sát trực tiếp thanh TTL của `peer-2` đếm ngược `15s → 10s → 5s → 0s` chuyển đỏ rồi biến mất, đồng thời dòng log **`PEER_PRUNED`** hiện trên cả Tracker Console lẫn terminal Tracker!
+3. **Chứng minh Concurrency (~45 giây)**:
+   - Chạy `mvn -pl common,tracker-server test` cho thấy toàn bộ kiểm thử (bao gồm stress test **32 luồng đồng thời** và báo cáo thông lượng `ops/sec`) pass 100%.
+
+---
+
+## 7. Câu hỏi Vấn đáp Thường gặp cho Student 1
 
 1. **Hỏi: Tại sao Tracker dùng `ConcurrentHashMap` và lệnh `swarm.remove(key, current)` 2 tham số thay vì `swarm.remove(key)` 1 tham số?**
-   - **Trả lời**: Vì nhiều luồng HTTP heartbeat từ các Peer và luồng nền `@Scheduled pruneDeadPeers()` chạy song song cùng lúc. Nếu luồng dọn dẹp vừa kiểm tra thấy `current` hết hạn, nhưng đúng tích tắc sau Peer gửi heartbeat mới ghi đè `PeerNodeInfo` mới vào Map, thì `remove(key)` 1 tham số sẽ xóa mất bản ghi mới. Dùng `remove(key, current)` (so sánh-và-xóa nguyên tử của `ConcurrentHashMap`) đảm bảo chỉ xóa khi bản ghi chưa bị cập nhật mới.
+   - **Trả lời**: Vì nhiều luồng HTTP heartbeat và luồng nền `@Scheduled pruneDeadPeers()` chạy song song. Nếu luồng dọn dẹp vừa thấy `current` hết hạn nhưng ngay tích tắc đó Peer gửi heartbeat mới ghi đè `PeerNodeInfo` mới vào Map, thì `remove(key)` 1 tham số sẽ xóa nhầm bản ghi mới. Dùng `remove(key, current)` (CAS nguyên tử của `ConcurrentHashMap`) chỉ xóa khi giá trị trong Map vẫn đúng là bản ghi `current` cũ.
 
-2. **Hỏi: Tracker có lưu file thật không? Nếu Tracker khởi động lại (vì lưu trên RAM) thì các file đang chia sẻ có bị mất khỏi Directory không?**
-   - **Trả lời**: Tracker tuyệt đối chỉ lưu metadata (`.torrent`), không lưu dữ liệu file. Khi Tracker khởi động lại, RAM trống nhưng các Peer đang chạy vẫn gửi heartbeat mỗi 5 giây: khi nhận mã `404` từ Tracker, Peer tự động gọi lại `register()` đẩy metadata từ đĩa cục bộ lên lại Tracker, giúp Directory tự phục hồi hoàn toàn (Self-healing soft-state).
+2. **Hỏi: Tracker có lưu nội dung file không? Nếu Tracker khởi động lại (vì lưu trên RAM) thì Directory có mất vĩnh viễn không?**
+   - **Trả lời**: Tracker chỉ lưu metadata (`.torrent`) và vị trí chunk, tuyệt đối không lưu byte file. Khi Tracker khởi động lại, RAM trống nhưng các Peer đang chạy gửi heartbeat mỗi 5 giây: khi nhận mã `404` từ Tracker, Peer tự gọi lại `register()` đẩy metadata từ đĩa cục bộ lên lại Tracker, giúp Directory tự phục hồi (Self-healing soft-state).
 
-3. **Hỏi: Khác biệt giữa Peer tắt bình thường (Graceful Stop / Stop Seeding) và Peer bị sập nguồn / mất mạng (Crash) trên Tracker là gì?**
-   - **Trả lời**: Khi tắt bình thường hoặc bấm *Stop seeding*, Peer gửi heartbeat với `event = "stopped"` nên Tracker xóa Peer khỏi Swarm **ngay tức thì (0 ms)**. Khi Peer bị crash đột ngột không kịp gửi tin nhắn, cơ chế **Soft-State TTL (20 giây)** và `scheduledPrune()` (mỗi 5 giây) sẽ tự động phát hiện và dọn sạch Peer chết đó khỏi Swarm.
+3. **Hỏi: Khác biệt giữa Peer rời mạng bình thường (Graceful Stop) và Peer crash đột ngột?**
+   - **Trả lời**: Khi rời bình thường (*Stop seeding* / tắt ứng dụng đúng cách), Peer gửi heartbeat `event = "stopped"` nên Tracker xóa tức thì (`0 ms`) và ghi `PEER_STOPPED`. Khi Peer crash hoặc đứt mạng không kịp gửi tin nhắn, cơ chế **Soft-State TTL (`20s`)** kết hợp lọc lúc đọc (`isAlive()`) và `@Scheduled pruneDeadPeers()` (`5s`) sẽ tự loại bỏ và ghi `PEER_PRUNED`.
+
+4. **Hỏi: Cách tính `fileId = SHA-256(fileName + fileSize + chunkSize)` có đánh đổi gì so với băm theo nội dung (`info_hash` trong BitTorrent chuẩn)?**
+   - **Trả lời**: Dùng `(fileName, fileSize, chunkSize)` giúp định danh đơn giản và phát hiện xung đột khi ai đó upload file khác nội dung nhưng trùng tên + kích thước (`409 CONFLICT` trong `TrackerService.register()`). Đánh đổi là chưa đạt chuẩn *content-addressable* hoàn toàn (đổi tên file tạo `fileId` khác, và không cho phép 2 file cùng tên cùng kích thước nhưng khác nội dung tồn tại song song). Nếu nâng cấp lên production, `fileId` nên được tính từ `SHA-256` của toàn bộ `chunkHashes` (giống `info_hash` của BitTorrent chuẩn).
+
+5. **Hỏi: Tại sao Tracker dùng `Clock.systemUTC()` (`Instant`) thay vì đồng hồ monotonic (`System.nanoTime()`)? Đánh đổi là gì?**
+   - **Trả lời**: Dùng `Clock` giúp đồng nhất timestamp `lastHeartbeat` (hiển thị chính xác trên UI) và dễ tiêm `MutableClock` để test hết hạn TTL xác định trong tích tắc thay vì phải `Thread.sleep(21_000)`. Đánh đổi là wall clock có thể bị ảnh hưởng nếu đồng hồ máy chủ Tracker bị NTP chỉnh lùi/tới đột ngột (dù trường hợp đồng hồ lùi `isAlive()` vẫn an toàn không xóa nhầm peer).
+
+6. **Hỏi: Giới hạn lớn nhất của kiến trúc Central Tracker này là gì theo giáo trình Ch. 2 §2.2.3?**
+   - **Trả lời**: Central Tracker là **Single Point of Failure (SPOF)** và nút cổ chai khi quy mô lên hàng triệu peer. Tuy nhiên, nếu Tracker tạm thời sập thì các Peer **đã lấy được danh sách Swarm trước đó vẫn tiếp tục tải chunk P2P bình thường** — chỉ bị ảnh hưởng việc khám phá Peer mới. Hướng mở rộng thực tế là chạy **multi-tracker**, nhân bản cụm Tracker sau Load Balancer, hoặc kết hợp **DHT (Structured P2P Overlay như Chord/Kademlia)** để trackerless discovery.

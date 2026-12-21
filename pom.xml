@@ -3,11 +3,32 @@
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.5.7</version><relativePath/></parent>
   <groupId>vn.nhom11</groupId><artifactId>bittorrent-lite</artifactId><version>0.1.0-SNAPSHOT</version><packaging>pom</packaging>
-  <modules><module>common</module><module>tracker-server</module><module>peer-node</module></modules>
-  <properties><java.version>21</java.version><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><jackson-bom.version>2.21.8</jackson-bom.version><junit-jupiter.version>5.14.3</junit-jupiter.version></properties>
-  <dependencyManagement><dependencies><dependency><groupId>vn.nhom11</groupId><artifactId>common</artifactId><version>${project.version}</version></dependency></dependencies></dependencyManagement>
-  <build><pluginManagement><plugins>
-    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
-    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
-  </plugins></pluginManagement></build>
+  <modules>
+    <module>common</module>
+    <module>tracker-server</module>
+    <module>peer-server</module>
+    <module>peer-node</module>
+  </modules>
+  <properties>
+    <java.version>21</java.version>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <jackson-bom.version>2.21.8</jackson-bom.version>
+    <junit-jupiter.version>5.14.3</junit-jupiter.version>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency><groupId>vn.nhom11</groupId><artifactId>common</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>vn.nhom11</groupId><artifactId>peer-server</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>vn.nhom11</groupId><artifactId>peer-node</artifactId><version>${project.version}</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
+        <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
 </project>

@@ -12,6 +12,7 @@
 
 # Local coursework, plans, launchers and generated files
 /*.pdf
+/documents/
 /PLAN*.md
 /docs/superpowers/
 /docs/PHASE_*.md

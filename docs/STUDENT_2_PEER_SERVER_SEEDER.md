@@ -42,6 +42,7 @@ flowchart LR
 | `peer-node` | `peer-node/src/main/java/vn/nhom11/bittorrent/peer/service/TitForTatManager.java` | Cài đặt thuật toán **Tit-for-Tat** (cửa sổ trượt 10s, Top-4 unchoke, 30s optimistic unchoke). |
 | `peer-node` | `peer-node/src/main/java/vn/nhom11/bittorrent/peer/repository/ChunkStore.java` | Quản lý đọc/ghi các block đĩa (`content.bin`), trạng thái sở hữu chunk (`bitfield.bin`), cờ chia sẻ (`published`) và phục hồi dữ liệu khi khởi động lại. |
 | `peer-node` | `peer-node/src/main/java/vn/nhom11/bittorrent/peer/network/BandwidthLimiter.java` | Bộ điều tiết tốc độ upload theo cơ chế Token-Bucket/Pacing (dùng khi đo thực nghiệm băng thông). |
+| `peer-server` | `peer-server/src/main/java/vn/nhom11/bittorrent/peer/PeerServer.java`, `UploadPolicy.java`, `TrackerAnnouncer.java`, `ChunkStore.java` | Module CLI Seeder độc lập từ nhánh Student 2 (cùng sử dụng chung giao thức TCP nhị phân `WireCodec` với `peer-node`). |
 | `common` | `common/src/main/java/vn/nhom11/bittorrent/shared/WireProtocol.java` & `WireCodec.java` | Định nghĩa mã lệnh và đóng gói khung dữ liệu nhị phân TCP (Big-Endian framing) dùng chung giữa Uploader (Student 2) và Downloader (Student 3). |
 
 ---
