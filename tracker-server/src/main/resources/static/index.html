@@ -237,7 +237,7 @@
     function renderDirectory() {
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const torrents = snapshot?.torrents || [];
-      document.getElementById('dirCount').textContent = `${torrents.length} file${torrents.length === 1 ? '' : 's'}`;
+      updateText('dirCount', `${torrents.length} file${torrents.length === 1 ? '' : 's'}`);
       const filtered = torrents.filter(t =>
         t.metadata.fileName.toLowerCase().includes(q) || t.metadata.fileId.toLowerCase().includes(q)
       );
@@ -282,6 +282,9 @@
         return;
       }
       const m = item.metadata;
+      const hashes = panel.querySelector('details.hashes');
+      const keepOpen = hashes?.open && hashes.dataset.fileId === m.fileId;
+      const scrollTop = keepOpen ? hashes.querySelector('.hash-list').scrollTop : 0;
       const ttl = Math.max(1, snapshot.peerTtlSeconds || 20);
       const totalPages = Math.max(1, Math.ceil(m.totalChunks / PAGE_SIZE));
       if (heatmapPage >= totalPages) heatmapPage = 0;
@@ -362,12 +365,13 @@
           </div>` : ''}
         </div>
 
-        <details class="hashes">
+        <details class="hashes" data-file-id="${esc(m.fileId)}"${keepOpen ? ' open' : ''}>
           <summary>Inspect SHA-256 Chunk Hashes (${m.chunkHashes.length})</summary>
           <ol start="0" class="hash-list">${m.chunkHashes.map(h => `<li>${esc(h)}</li>`).join('')}</ol>
         </details>
       `;
 
+      if (keepOpen) panel.querySelector('.hash-list').scrollTop = scrollTop;
       const prevBtn = document.getElementById('prevPage');
       const nextBtn = document.getElementById('nextPage');
       if (prevBtn) prevBtn.addEventListener('click', () => { heatmapPage = Math.max(0, heatmapPage - 1); renderDetail(); });
@@ -389,37 +393,51 @@
       </div>`).join('');
     }
 
+    // Polling must not replace DOM nodes that contain selected text.
+    function hasSelection(element) {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed) return false;
+      for (let i = 0; i < selection.rangeCount; i++) {
+        if (selection.getRangeAt(i).intersectsNode(element)) return true;
+      }
+      return false;
+    }
+
+    function updateText(id, value) {
+      const element = document.getElementById(id);
+      if (!hasSelection(element)) element.textContent = value;
+    }
+
     function renderAll() {
       if (!snapshot) return;
       const m = snapshot.metrics;
-      document.getElementById('ttlCfg').textContent = `${snapshot.peerTtlSeconds}s`;
-      document.getElementById('pruneCfg').textContent = `${snapshot.pruneIntervalMs}ms`;
-      document.getElementById('uptimeVal').textContent = fmtDuration(snapshot.uptimeSeconds);
-      document.getElementById('kTorrents').textContent = m.totalTorrents;
-      document.getElementById('kPeers').textContent = m.uniqueActivePeers;
-      document.getElementById('kHeartbeats').textContent = m.heartbeats.toLocaleString();
-      document.getElementById('kQueries').textContent = (m.swarmQueries + m.availabilityQueries).toLocaleString();
-      document.getElementById('kStopped').textContent = m.stoppedLeaves;
-      document.getElementById('kPruned').textContent = m.prunedDeadPeers;
-      document.getElementById('kConflicts').textContent = m.conflicts;
-      renderDirectory();
-      renderDetail();
-      renderLogs();
+      updateText('ttlCfg', `${snapshot.peerTtlSeconds}s`);
+      updateText('pruneCfg', `${snapshot.pruneIntervalMs}ms`);
+      updateText('uptimeVal', fmtDuration(snapshot.uptimeSeconds));
+      updateText('kTorrents', m.totalTorrents);
+      updateText('kPeers', m.uniqueActivePeers);
+      updateText('kHeartbeats', m.heartbeats.toLocaleString());
+      updateText('kQueries', (m.swarmQueries + m.availabilityQueries).toLocaleString());
+      updateText('kStopped', m.stoppedLeaves);
+      updateText('kPruned', m.prunedDeadPeers);
+      updateText('kConflicts', m.conflicts);
+      if (!hasSelection(document.getElementById('dirList'))) renderDirectory();
+      if (!hasSelection(document.getElementById('detailPanel'))) renderDetail();
+      if (!hasSelection(document.getElementById('logBox'))) renderLogs();
     }
 
     async function poll() {
       const pill = document.getElementById('connPill');
-      const txt = document.getElementById('connText');
       try {
         const res = await fetch('/api/tracker/status', { headers: { 'Accept': 'application/json' } });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         snapshot = await res.json();
         pill.classList.remove('offline');
-        txt.textContent = paused ? 'PAUSED' : 'LIVE · 1s';
+        updateText('connText', paused ? 'PAUSED' : 'LIVE · 1s');
         renderAll();
       } catch (err) {
         pill.classList.add('offline');
-        txt.textContent = 'OFFLINE';
+        updateText('connText', 'OFFLINE');
       }
     }
 
